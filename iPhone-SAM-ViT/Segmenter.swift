@@ -50,11 +50,9 @@ final class Segmenter: @unchecked Sendable {
     private var encoder: SAMImageEncoder?
     private var decoder: SAMPromptDecoder?
 
-    // Color management off: pixel values must reach the model unchanged, like in Python.
     private let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
     private var inputBuffer: CVPixelBuffer?   // reused 512×512 BGRA buffer
 
-    // Per-frame geometry (set by encode, used by decode).
     private var embedding: MLMultiArray?
     private var frameSize: CGSize = .zero
     private var promptScale: CGFloat = 1      // 1024-prompt-frame px per frame px
@@ -67,17 +65,11 @@ final class Segmenter: @unchecked Sendable {
     // Compile isn't measured here: Xcode compiles .mlpackage → .mlmodelc at build time,
     // so the app never pays it.
     private(set) var loadMS: Double = 0
-    /// First encoder prediction after load. Includes Metal shader compilation on the GPU
-    /// path (1.4–3.7 s on the Mac) or the ANE compile, so it is wildly unrepresentative —
-    /// exclude it from steady-state percentiles, which `TelemetryLog` does by reporting it
-    /// as its own column.
+ 
     private(set) var firstPredictMS: Double = 0
 
     // MARK: - Loading
 
-    /// Each model gets its own compute units so placement is an explicit experiment knob.
-    /// `encoderURL`: optional variant (e.g. ReLU or int8 encoder imported into Documents)
-    /// with the same interface; `nil` uses the bundled SAMImageEncoder.
     func load(
         encoderUnits: MLComputeUnits = .cpuAndGPU,
         decoderUnits: MLComputeUnits = .all,
