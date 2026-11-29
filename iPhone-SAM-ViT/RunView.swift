@@ -1,10 +1,11 @@
 import AVFoundation
 import SwiftUI
 
-/// The measurement screen: live camera with the mask overlaid, drag a box (or tap) to prompt,
-/// and the numbers that matter — encode/decode latency, FPS, drops, IoU, thermal state.
+/// The measurement screen: live camera with the mask overlaid, drag a box (or tap) to prompt.
+/// Only a one-line readout rides on top of the camera — the full numbers live in `MetricsView`
+/// and the knobs in `ParamsView`, so this screen stays usable while you're aiming at something.
 struct RunView: View {
-    @State private var model = RunModel()
+    let model: RunModel
     @State private var dragStart: CGPoint?
     @State private var dragNow: CGPoint?
     @State private var showingExport = false
@@ -34,56 +35,50 @@ struct RunView: View {
             .gesture(promptGesture(fit: fit))
         }
         .ignoresSafeArea()
+        // The camera fills the screen, so both overlays have to add the safe area back
+        // themselves — the bottom one now clears a tab bar as well as the home indicator.
         .overlay(alignment: .top) {
-            stats
+            hud
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: .capsule)
                 .padding()
-                .background(.ultraThinMaterial, in: .rect(cornerRadius: 16))
-                .padding()
+                .safeAreaPadding(.top)
         }
         .overlay(alignment: .bottom) {
-            VStack(spacing: 10) {
-                if model.isRunning {
-                    TextField("scene label (e.g. handheld-pan-mug)", text: $model.scene)
-                        .textFieldStyle(.roundedBorder)
-                        .autocorrectionDisabled()
-                        .font(.system(.footnote, design: .monospaced))
-                        .frame(maxWidth: 320)
+            HStack(spacing: 16) {
+                Button(model.isRunning ? "Stop" : "Start") {
+                    Task { await model.toggle() }
                 }
+                .buttonStyle(.borderedProminent)
 
-                HStack(spacing: 16) {
-                    Button(model.isRunning ? "Stop" : "Start") {
-                        Task { await model.toggle() }
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    if model.isRunning {
-                        Button(model.isRecording ? "● \(model.recordedFrames)" : "Record") {
-                            model.toggleRecording()
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(model.isRecording ? .red : nil)
-                    }
-
-                    if model.hasPrompt {
-                        Button("Clear") { model.setPrompt(nil) }
-                            .buttonStyle(.bordered)
-                    }
-
-                    Button {
-                        showingExport = true
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
+                if model.isRunning {
+                    Button(model.isRecording ? "● \(model.recordedFrames)" : "Record") {
+                        model.toggleRecording()
                     }
                     .buttonStyle(.bordered)
+                    .tint(model.isRecording ? .red : nil)
                 }
-                .controlSize(.large)
+
+                if model.hasPrompt {
+                    Button("Clear") { model.setPrompt(nil) }
+                        .buttonStyle(.bordered)
+                }
+
+                Button {
+                    showingExport = true
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
             }
-            .padding(.bottom, 40)
+            .controlSize(.large)
+            .padding(.bottom, 16)
+            .safeAreaPadding(.bottom)
         }
         .sheet(isPresented: $showingExport) {
             TelemetryExportView()
         }
-        .task { await model.prepare() }
     }
 
     // MARK: Prompting
@@ -115,67 +110,24 @@ struct RunView: View {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
 
-    // MARK: Stats
+    // MARK: HUD
 
-    private var stats: some View {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-            row("Model", model.modelName)
-            row("Encode", model.encodeText)
-            row("Decode", model.decodeText)
-            row("FPS", model.fpsText)
-            row("Dropped", "\(model.droppedFrames)")
-            row("IoU (pred)", model.iouText)
-            row("Encode rate", model.encodeRateText)
-            row("Realized", model.realizedStrideText)
-            row("Thermal", model.thermalText)
-            row("Motion", model.motionText)
-            GridRow {
-                Text("Stride").foregroundStyle(.secondary)
-                Picker("Stride", selection: $model.strideSpec) {
-                    ForEach(StrideSpec.allCases, id: \.self) { spec in
-                        Text(spec.label).tag(spec)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-            GridRow {
-                Text("Signal").foregroundStyle(.secondary)
-                Picker("Signal", selection: $model.motionSource) {
-                    ForEach(MotionSource.allCases, id: \.self) { source in
-                        Text(source.label).tag(source)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
+    /// One line, because anything taller competes with the thing you're trying to aim at.
+    /// Errors and the first-prompt hint still surface here: they're the two states where
+    /// making someone switch tabs to find out what's wrong would be the wrong trade.
+    private var hud: some View {
+        VStack(spacing: 4) {
+            Text(model.hudText)
+
             if model.isRunning && !model.hasPrompt {
-                GridRow {
-                    Text("Hint").foregroundStyle(.secondary)
-                    Text("Drag a box around an object")
-                }
-            }
-            if let summary = model.summaryText {
-                GridRow {
-                    Text("Last run").foregroundStyle(.secondary)
-                    Text(summary).foregroundStyle(.green)
-                }
+                Text("Drag a box around an object").foregroundStyle(.secondary)
             }
             if let error = model.errorText {
-                GridRow {
-                    Text("Error").foregroundStyle(.secondary)
-                    Text(error).foregroundStyle(.red)
-                }
+                Text(error).foregroundStyle(.red)
             }
         }
         .font(.system(.footnote, design: .monospaced))
-    }
-
-    private func row(_ label: String, _ value: String) -> some View {
-        GridRow {
-            Text(label).foregroundStyle(.secondary)
-            Text(value)
-        }
+        .multilineTextAlignment(.center)
     }
 }
 
@@ -309,6 +261,13 @@ final class RunModel {
         return String(format: "enc %.1f/%.1f/%.1f  iou %.2f  %.1f Hz (%.2f×)  cont %.2f",
                       s.encoder.p50, s.encoder.p90, s.encoder.p99,
                       s.meanIoU, s.realizedHz, s.realizedStride, s.contentionRatio)
+    }
+
+    /// The camera-overlay line. Latency, throughput, the stride actually in force, and
+    /// thermal — the four that change what you'd do next while still holding the phone.
+    var hudText: String {
+        let stride = realizedStride > 0 ? String(format: "%.2f×", realizedStride) : strideSpec.label
+        return "enc \(encodeText) · \(fpsText) fps · \(stride) · \(thermalText)"
     }
 
     /// Reading plus what it cost to take. The cost belongs on screen because a detector
