@@ -48,7 +48,7 @@ final class Segmenter: @unchecked Sendable {
 
     private(set) var encoderName = "—"
     private var encoder: SAMImageEncoder?
-    private var decoder: SAMPromptDecoder?
+    private var decoder: SAMPromptDecoderFixed?
 
     private let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
     private var inputBuffer: CVPixelBuffer?   // reused 512×512 BGRA buffer
@@ -97,7 +97,7 @@ final class Segmenter: @unchecked Sendable {
             encoder = try await SAMImageEncoder.load(configuration: encoderConfig)
             encoderName = "SAMImageEncoder"
         }
-        decoder = try await SAMPromptDecoder.load(configuration: decoderConfig)
+        decoder = try await SAMPromptDecoderFixed.load(configuration: decoderConfig)
 
         var buffer: CVPixelBuffer?
         let attributes = [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()] as CFDictionary
@@ -154,10 +154,17 @@ final class Segmenter: @unchecked Sendable {
         guard let decoder, let embedding else { throw SegmenterError.notEncoded }
         let start = CACurrentMediaTime()
 
-        let coords = try MLMultiArray(shape: [1, 2, 2], dataType: .float32)
+        // Match whatever the loaded decoder declares: the fixed-shape variant is fp16,
+        // the original is fp32. Building the arrays wrong costs a per-frame conversion
+        // at best and a dtype mismatch at worst.
+        let promptType = decoder.model.modelDescription
+            .inputDescriptionsByName["point_coords"]?
+            .multiArrayConstraint?.dataType ?? .float32
+
+        let coords = try MLMultiArray(shape: [1, 2, 2], dataType: promptType)
         let corners = [box.minX, box.minY, box.maxX, box.maxY].map { Float($0 * promptScale) }
         for (i, value) in corners.enumerated() { coords[i] = NSNumber(value: value) }
-        let labels = try MLMultiArray(shape: [1, 2], dataType: .float32)
+        let labels = try MLMultiArray(shape: [1, 2], dataType: promptType)
         labels[0] = 2
         labels[1] = 3
 
