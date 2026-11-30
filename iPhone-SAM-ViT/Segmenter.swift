@@ -2,6 +2,12 @@ import CoreImage
 import CoreML
 import CoreVideo
 import QuartzCore
+import os
+
+/// Signpost intervals (`load`, `encoder`, `decoder`) show up on the same Instruments
+/// timeline as the Core ML template's own prediction events, which is how you line up
+/// "our encoder call" against "what Core ML actually did and on which unit".
+let pipelineSignposter = OSSignposter(subsystem: "iPhone-SAM-ViT", category: "pipeline")
 
 /// EfficientViT-SAM: letterbox -> encoder (expensive, cache the embedding) -> prompt decoder (cheap).
 ///
@@ -20,7 +26,21 @@ final class Segmenter: @unchecked Sendable {
         /// Bounding box of the mask in frame pixels (`.zero` if the mask is empty).
         let box: CGRect
         let iou: Float
-        let decodeMS: Double
+        /// The decoder prediction alone.
+        let decoderMS: Double
+        /// Thresholding the logits, tinting the mask and finding its bbox — CPU work,
+        /// broken out because the PDF reports it as its own `Mask→box` column.
+        let maskBoxMS: Double
+
+        var decodeMS: Double { decoderMS + maskBoxMS }
+    }
+
+    /// Split so letterboxing can be told apart from the model, as in the PDF's per-stage table
+    /// (preprocess ran 0.6–0.9 ms there against 9 ms for the L0 encoder).
+    struct EncodeTiming {
+        let preprocessMS: Double
+        let encoderMS: Double
+        var totalMS: Double { preprocessMS + encoderMS }
     }
 
     static let inputSide = 512
@@ -28,27 +48,40 @@ final class Segmenter: @unchecked Sendable {
 
     private(set) var encoderName = "—"
     private var encoder: SAMImageEncoder?
-    private var decoder: SAMPromptDecoder?
+    private var decoder: SAMPromptDecoderFixed?
 
-    // Color management off: pixel values must reach the model unchanged, like in Python.
     private let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
     private var inputBuffer: CVPixelBuffer?   // reused 512×512 BGRA buffer
 
-    // Per-frame geometry (set by encode, used by decode).
     private var embedding: MLMultiArray?
     private var frameSize: CGSize = .zero
     private var promptScale: CGFloat = 1      // 1024-prompt-frame px per frame px
 
+    /// False until the first successful encode. `decode` throws without one, so the
+    /// stride policy has to force an encode on the first frame after a prompt is set.
+    var hasEmbedding: Bool { embedding != nil }
+
+    // Cold start, matching the PDF's compile / load / first-predict / steady table.
+    // Compile isn't measured here: Xcode compiles .mlpackage → .mlmodelc at build time,
+    // so the app never pays it.
+    private(set) var loadMS: Double = 0
+ 
+    private(set) var firstPredictMS: Double = 0
+
     // MARK: - Loading
 
-    /// Each model gets its own compute units so placement is an explicit experiment knob.
-    /// `encoderURL`: optional variant (e.g. ReLU or int8 encoder imported into Documents)
-    /// with the same interface; `nil` uses the bundled SAMImageEncoder.
     func load(
         encoderUnits: MLComputeUnits = .cpuAndGPU,
         decoderUnits: MLComputeUnits = .all,
         encoderURL: URL? = nil
     ) async throws {
+        let state = pipelineSignposter.beginInterval("load")
+        let loadStart = CACurrentMediaTime()
+        defer {
+            loadMS = (CACurrentMediaTime() - loadStart) * 1000
+            pipelineSignposter.endInterval("load", state)
+        }
+
         let encoderConfig = MLModelConfiguration()
         encoderConfig.computeUnits = encoderUnits
         let decoderConfig = MLModelConfiguration()
@@ -64,7 +97,7 @@ final class Segmenter: @unchecked Sendable {
             encoder = try await SAMImageEncoder.load(configuration: encoderConfig)
             encoderName = "SAMImageEncoder"
         }
-        decoder = try await SAMPromptDecoder.load(configuration: decoderConfig)
+        decoder = try await SAMPromptDecoderFixed.load(configuration: decoderConfig)
 
         var buffer: CVPixelBuffer?
         let attributes = [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()] as CFDictionary
@@ -75,9 +108,9 @@ final class Segmenter: @unchecked Sendable {
 
     // MARK: - Encode (expensive; encoder stride skips this)
 
-    /// Letterboxes the frame, runs the encoder, caches the embedding. Returns ms (letterbox included).
+    /// Letterboxes the frame, runs the encoder, caches the embedding.
     @discardableResult
-    func encode(_ frame: CVPixelBuffer) throws -> Double {
+    func encode(_ frame: CVPixelBuffer) throws -> EncodeTiming {
         guard let encoder, let inputBuffer else { throw SegmenterError.notLoaded }
         let start = CACurrentMediaTime()
 
@@ -100,8 +133,17 @@ final class Segmenter: @unchecked Sendable {
             .composited(over: pad)
         ci.render(letterboxed, to: inputBuffer, bounds: canvas, colorSpace: nil)
 
+        let preprocessEnd = CACurrentMediaTime()
+
+        let state = pipelineSignposter.beginInterval("encoder")
         embedding = try encoder.prediction(input: SAMImageEncoderInput(image: inputBuffer)).image_embeddings
-        return (CACurrentMediaTime() - start) * 1000
+        pipelineSignposter.endInterval("encoder", state)
+
+        let end = CACurrentMediaTime()
+        let timing = EncodeTiming(preprocessMS: (preprocessEnd - start) * 1000,
+                                  encoderMS: (end - preprocessEnd) * 1000)
+        if firstPredictMS == 0 { firstPredictMS = timing.encoderMS }
+        return timing
     }
 
     // MARK: - Decode (cheap; runs on the cached embedding)
@@ -112,14 +154,25 @@ final class Segmenter: @unchecked Sendable {
         guard let decoder, let embedding else { throw SegmenterError.notEncoded }
         let start = CACurrentMediaTime()
 
-        let coords = try MLMultiArray(shape: [1, 2, 2], dataType: .float32)
+        // Match whatever the loaded decoder declares: the fixed-shape variant is fp16,
+        // the original is fp32. Building the arrays wrong costs a per-frame conversion
+        // at best and a dtype mismatch at worst.
+        let promptType = decoder.model.modelDescription
+            .inputDescriptionsByName["point_coords"]?
+            .multiArrayConstraint?.dataType ?? .float32
+
+        let coords = try MLMultiArray(shape: [1, 2, 2], dataType: promptType)
         let corners = [box.minX, box.minY, box.maxX, box.maxY].map { Float($0 * promptScale) }
         for (i, value) in corners.enumerated() { coords[i] = NSNumber(value: value) }
-        let labels = try MLMultiArray(shape: [1, 2], dataType: .float32)
+        let labels = try MLMultiArray(shape: [1, 2], dataType: promptType)
         labels[0] = 2
         labels[1] = 3
 
+        let state = pipelineSignposter.beginInterval("decoder")
         let out = try decoder.prediction(image_embeddings: embedding, point_coords: coords, point_labels: labels)
+        pipelineSignposter.endInterval("decoder", state)
+        let predictEnd = CACurrentMediaTime()
+
         let masks = out.masks
         let ious = out.iou_predictions
 
@@ -133,7 +186,8 @@ final class Segmenter: @unchecked Sendable {
 
         let (image, maskBox) = Self.render(masks: masks, index: best, frameSize: frameSize, promptScale: promptScale)
         return Decoded(mask: image, box: maskBox, iou: bestIoU,
-                       decodeMS: (CACurrentMediaTime() - start) * 1000)
+                       decoderMS: (predictEnd - start) * 1000,
+                       maskBoxMS: (CACurrentMediaTime() - predictEnd) * 1000)
     }
 
     /// Crops the low-res logits to the unpadded region, thresholds at 0, returns a tinted image
