@@ -1,0 +1,38 @@
+{
+ "args": {
+  "davis": "/Users/macbookair/Desktop/tinyml/project/data/DAVIS",
+  "split": "val",
+  "videos": "",
+  "max_frames": 0,
+  "encoder": "video_eval/models/SAMImageEncoderANE.mlpackage",
+  "decoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMPromptDecoderFixed.mlpackage",
+  "encoder_unit": "ane",
+  "decoder_unit": "gpu",
+  "trackers": "old+motion",
+  "strides": "1,4",
+  "margins": "0.02",
+  "select": "argmax",
+  "fps": 0,
+  "enc_ms": 0,
+  "dec_ms": 0,
+  "tag": "enc_ane_safe"
+ },
+ "summary": [
+  {
+   "config": "old+motion/s1/argmax/m0.02",
+   "objects": 61,
+   "JF": 55.85532858109826,
+   "J": 51.32848631215828,
+   "F": 60.382170850038285,
+   "fail": 42.988403191990514
+  },
+  {
+   "config": "old+motion/s4/argmax/m0.02",
+   "objects": 61,
+   "JF": 37.5139180962496,
+   "J": 33.12013794231187,
+   "F": 41.90769825018732,
+   "fail": 65.00381043927014
+  }
+ ]
+}

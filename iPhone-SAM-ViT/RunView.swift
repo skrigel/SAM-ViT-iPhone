@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreML
 import SwiftUI
 
 /// The measurement screen: live camera with the mask overlaid, drag a box (or tap) to prompt.
@@ -298,7 +299,10 @@ final class RunModel {
 
         do {
             let segmenter = Segmenter()
-            try await segmenter.load()   // pass encoderURL: to try a variant from Documents
+            // Decoder on the GPU: with .all it can land on the Neural Engine, whose fp16 masks come out
+            // speckled and leak onto the background (video_eval/EXPERIMENTS.md, section 0).
+            // Pass encoderURL: to try an encoder variant from Documents.
+            try await segmenter.load(decoderUnits: .cpuAndGPU)
             modelName = segmenter.encoderName
             self.segmenter = segmenter
 

@@ -1,0 +1,85 @@
+{
+ "args": {
+  "davis": "/Users/macbookair/Desktop/tinyml/project/data/DAVIS",
+  "split": "val",
+  "videos": "",
+  "max_frames": 0,
+  "encoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMImageEncoder.mlpackage",
+  "decoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMPromptDecoderFixed.mlpackage",
+  "encoder_unit": "gpu",
+  "decoder_unit": "gpu",
+  "trackers": "old,guarded,guarded-noanchor,guarded-nojump,guarded-noblob,old+blob,old+anchor,old+jump",
+  "strides": "1",
+  "select": "argmax",
+  "fps": 0,
+  "enc_ms": 0,
+  "dec_ms": 0,
+  "tag": "ablation_s1"
+ },
+ "summary": [
+  {
+   "config": "old/s1/argmax",
+   "objects": 61,
+   "JF": 49.40698223806358,
+   "J": 44.52504156699638,
+   "F": 54.28892290913079,
+   "fail": 52.181535717561324
+  },
+  {
+   "config": "guarded/s1/argmax",
+   "objects": 61,
+   "JF": 44.64405321059186,
+   "J": 39.70541166361001,
+   "F": 49.58269475757373,
+   "fail": 57.40401766415104
+  },
+  {
+   "config": "guarded-noanchor/s1/argmax",
+   "objects": 61,
+   "JF": 44.78787401264905,
+   "J": 39.757033313718935,
+   "F": 49.81871471157915,
+   "fail": 57.36758779165561
+  },
+  {
+   "config": "guarded-nojump/s1/argmax",
+   "objects": 61,
+   "JF": 44.64405321059186,
+   "J": 39.70541166361001,
+   "F": 49.58269475757373,
+   "fail": 57.40401766415104
+  },
+  {
+   "config": "guarded-noblob/s1/argmax",
+   "objects": 61,
+   "JF": 47.708503761866695,
+   "J": 42.9468052443316,
+   "F": 52.47020227940179,
+   "fail": 53.822392061770174
+  },
+  {
+   "config": "old+blob/s1/argmax",
+   "objects": 61,
+   "JF": 44.78787401264905,
+   "J": 39.757033313718935,
+   "F": 49.81871471157915,
+   "fail": 57.36758779165561
+  },
+  {
+   "config": "old+anchor/s1/argmax",
+   "objects": 61,
+   "JF": 47.708503761866695,
+   "J": 42.9468052443316,
+   "F": 52.47020227940179,
+   "fail": 53.822392061770174
+  },
+  {
+   "config": "old+jump/s1/argmax",
+   "objects": 61,
+   "JF": 49.40698223806358,
+   "J": 44.52504156699638,
+   "F": 54.28892290913079,
+   "fail": 52.181535717561324
+  }
+ ]
+}

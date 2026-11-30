@@ -1,0 +1,120 @@
+{
+ "args": {
+  "davis": "/Users/macbookair/Desktop/tinyml/project/data/DAVIS",
+  "split": "val",
+  "videos": "",
+  "max_frames": 0,
+  "encoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMImageEncoder.mlpackage",
+  "decoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMPromptDecoderFixed.mlpackage",
+  "encoder_unit": "gpu",
+  "decoder_unit": "gpu",
+  "trackers": "old+motion,old+motion+cam,old+motion+embshift,old+motion+cam+embshift",
+  "strides": "1,2,4",
+  "margins": "0.02",
+  "v_smooths": "0.5",
+  "v_decays": "0.7",
+  "select": "argmax",
+  "fps": 0,
+  "enc_ms": 0,
+  "dec_ms": 0,
+  "tag": "cam_embshift"
+ },
+ "summary": [
+  {
+   "config": "old+motion/s1/argmax/m0.02",
+   "objects": 61,
+   "JF": 56.00900742337921,
+   "J": 51.39677479660142,
+   "F": 60.62124005015698,
+   "fail": 43.468793894386444
+  },
+  {
+   "config": "old+motion/s2/argmax/m0.02",
+   "objects": 61,
+   "JF": 47.69413891606408,
+   "J": 43.57398400651842,
+   "F": 51.814293825609745,
+   "fail": 52.56551080418102
+  },
+  {
+   "config": "old+motion/s4/argmax/m0.02",
+   "objects": 61,
+   "JF": 37.722799148361105,
+   "J": 33.53761811757954,
+   "F": 41.90798017914265,
+   "fail": 64.11597717297458
+  },
+  {
+   "config": "old+motion+cam/s1/argmax/m0.02",
+   "objects": 61,
+   "JF": 50.75252438372253,
+   "J": 46.783095123220775,
+   "F": 54.721953644224264,
+   "fail": 47.73376352441893
+  },
+  {
+   "config": "old+motion+cam/s2/argmax/m0.02",
+   "objects": 61,
+   "JF": 44.36691093271104,
+   "J": 40.43982935854232,
+   "F": 48.29399250687977,
+   "fail": 54.5503914403166
+  },
+  {
+   "config": "old+motion+cam/s4/argmax/m0.02",
+   "objects": 61,
+   "JF": 35.71242238834541,
+   "J": 32.3435982614843,
+   "F": 39.081246515206516,
+   "fail": 64.06329573524417
+  },
+  {
+   "config": "old+motion+embshift/s1/argmax/m0.02",
+   "objects": 61,
+   "JF": 56.00900742337921,
+   "J": 51.39677479660142,
+   "F": 60.62124005015698,
+   "fail": 43.468793894386444
+  },
+  {
+   "config": "old+motion+embshift/s2/argmax/m0.02",
+   "objects": 61,
+   "JF": 47.48994346119454,
+   "J": 42.863868155664996,
+   "F": 52.1160187667241,
+   "fail": 52.32518713602904
+  },
+  {
+   "config": "old+motion+embshift/s4/argmax/m0.02",
+   "objects": 61,
+   "JF": 37.3359833571817,
+   "J": 32.98749468043014,
+   "F": 41.684472033933275,
+   "fail": 65.21979169168387
+  },
+  {
+   "config": "old+motion+cam+embshift/s1/argmax/m0.02",
+   "objects": 61,
+   "JF": 50.75252438372253,
+   "J": 46.783095123220775,
+   "F": 54.721953644224264,
+   "fail": 47.73376352441893
+  },
+  {
+   "config": "old+motion+cam+embshift/s2/argmax/m0.02",
+   "objects": 61,
+   "JF": 43.330601263360876,
+   "J": 39.34082423701483,
+   "F": 47.320378289706944,
+   "fail": 55.68714449042218
+  },
+  {
+   "config": "old+motion+cam+embshift/s4/argmax/m0.02",
+   "objects": 61,
+   "JF": 35.55885515062447,
+   "J": 32.243192173903154,
+   "F": 38.87451812734578,
+   "fail": 63.91853728141028
+  }
+ ]
+}

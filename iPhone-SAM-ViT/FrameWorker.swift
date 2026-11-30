@@ -57,6 +57,23 @@ final class FrameWorker: @unchecked Sendable {
     var maxAreaChange: CGFloat = 1.25
     /// Reject an update that covers more than this fraction of the frame.
     var maxFrameCoverage: CGFloat = 0.6
+    /// Shift the box by the object's recent velocity before prompting, so it sits where the object
+    /// is going rather than where it was. +6.6 J&F on DAVIS (video_eval/EXPERIMENTS.md, section 3).
+    var predictMotion = true
+    /// Weight of the newest velocity measurement (the rest is the running estimate).
+    var velocitySmoothing: CGFloat = 0.5
+    /// Velocity is multiplied by this after a failed update, so a lost track doesn't fly off.
+    var velocityDecayOnFailure: CGFloat = 0.7
+    /// Remember what the object looks like (its embedding fingerprint from the first frame), reject masks
+    /// that don't look like it, and search the whole image for it after a few failures in a row.
+    /// +2.9 J&F on DAVIS at stride 1, +4.0 at stride 4 (video_eval/EXPERIMENTS.md, section 7).
+    var reidentify = true
+    /// Minimum cosine similarity between a mask's fingerprint and the remembered one.
+    var reidThreshold: Float = 0.8
+    /// Failed frames in a row before searching the whole image.
+    var reidLostAfter = 3
+    /// How fast the remembered appearance adapts to each accepted mask.
+    var reidAdapt: Float = 0.1
 
     private let segmenter: Segmenter
     private let lock = NSLock()
@@ -66,8 +83,19 @@ final class FrameWorker: @unchecked Sendable {
     private var cameraHz: Double = 30          // guarded by lock
     private var forceNextEncode = true         // guarded by lock
     private var pendingDetector: MotionDetector?   // guarded by lock; swapped in on the frame queue
+    private var resetMotion = true                 // guarded by lock; set by setPrompt
 
     // Frame-queue only: `process` is serial, so these need no lock.
+    // Motion prediction. Times are when the image behind a box was captured: with a reused
+    // embedding that's the last encode, not this frame.
+    private var velocity = CGVector.zero          // box centre, frame pixels per second
+    private var lastCenter = CGPoint.zero
+    private var lastCenterTime: CFTimeInterval?
+    private var promptTime: CFTimeInterval = 0    // image time the current prompt was measured on
+    private var embeddingTime: CFTimeInterval = 0 // capture time of the cached embedding
+    // Re-identification.
+    private var reference: [Float]?               // remembered appearance (unit vector)
+    private var failures = 0                      // failed frames in a row
     private var clock = EncodeClock()
     private let controller = StrideController()
     private var detector: MotionDetector = BoxMotionDetector(params: MotionParams())
@@ -89,7 +117,7 @@ final class FrameWorker: @unchecked Sendable {
         lock.withLock {
             prompt = rect
             // A new prompt invalidates the tracking state; start it on a fresh embedding.
-            if rect != nil { forceNextEncode = true }
+            if rect != nil { forceNextEncode = true; resetMotion = true }
         }
     }
 
@@ -166,12 +194,62 @@ final class FrameWorker: @unchecked Sendable {
             let willEncode = clock.shouldEncode(now: now, force: mustEncode)
 
             let timing = willEncode ? try segmenter.encode(buffer) : nil
-            let decoded = try segmenter.decode(box: current)
+
+            // A new prompt starts with no motion: velocity measured from the drawn box onwards.
+            if lock.withLock({ defer { resetMotion = false }; return resetMotion }) {
+                velocity = .zero
+                lastCenter = CGPoint(x: current.midX, y: current.midY)
+                lastCenterTime = nil
+                promptTime = now
+                reference = nil
+                failures = 0
+            }
+            if willEncode {
+                embeddingTime = now
+                if lastCenterTime == nil { lastCenterTime = now }
+            }
+
+            // The box sent to SAM: moved along the velocity for the time since it was measured.
+            var sent = predictMotion ? predicted(current, toTime: embeddingTime, in: size) : current
+            var decoded = try segmenter.decode(box: sent)
+            var base = current            // the prompt this frame started from (compare-and-set token)
+
+            // Re-identification: does the mask still look like the object we started with?
+            var appearanceOK = true
+            if reidentify {
+                if reference == nil {
+                    reference = decoded.fingerprint     // first frame: the drawn box defines the object
+                } else if !looksLikeObject(decoded.fingerprint) {
+                    appearanceOK = false
+                    // Lost for a while: look for the object everywhere, at its last known size.
+                    if failures + 1 >= reidLostAfter, let reference,
+                       let candidate = segmenter.searchBox(reference: reference, size: current.size) {
+                        let retry = try segmenter.decode(box: candidate)
+                        if looksLikeObject(retry.fingerprint),
+                           lock.withLock({ () -> Bool in
+                               guard prompt == current else { return false }
+                               prompt = candidate
+                               return true
+                           }) {
+                            decoded = retry
+                            sent = candidate
+                            base = candidate
+                            appearanceOK = true
+                            // Start motion afresh from the recovered position.
+                            velocity = .zero
+                            promptTime = embeddingTime
+                            lastCenter = CGPoint(x: candidate.midX, y: candidate.midY)
+                            lastCenterTime = embeddingTime
+                        }
+                    }
+                }
+            }
 
             let frameArea = size.width * size.height
-            let oldArea = max(current.width * current.height, 1)
+            let oldArea = max(sent.width * sent.height, 1)
             let newArea = decoded.box.width * decoded.box.height
-            let plausible = decoded.iou >= minIoUToTrack
+            let plausible = appearanceOK
+                && decoded.iou >= minIoUToTrack
                 && !decoded.box.isEmpty
                 && newArea <= oldArea * maxAreaChange
                 && newArea >= oldArea / maxAreaChange
@@ -182,7 +260,37 @@ final class FrameWorker: @unchecked Sendable {
                     .insetBy(dx: -boxMargin * decoded.box.width, dy: -boxMargin * decoded.box.height)
                     .intersection(CGRect(origin: .zero, size: size))
                 // Don't overwrite a prompt the user set while this frame was in flight.
-                lock.withLock { if prompt == current { prompt = next } }
+                let updated = lock.withLock { () -> Bool in
+                    guard prompt == base else { return false }
+                    prompt = next
+                    return true
+                }
+                if updated {
+                    promptTime = embeddingTime
+                    // A box from a newer image than the last one: update the velocity estimate.
+                    if let lastTime = lastCenterTime, embeddingTime > lastTime {
+                        let dt = CGFloat(embeddingTime - lastTime)
+                        let center = CGPoint(x: decoded.box.midX, y: decoded.box.midY)
+                        let a = velocitySmoothing
+                        velocity = CGVector(dx: a * (center.x - lastCenter.x) / dt + (1 - a) * velocity.dx,
+                                            dy: a * (center.y - lastCenter.y) / dt + (1 - a) * velocity.dy)
+                        lastCenter = center
+                        lastCenterTime = embeddingTime
+                    }
+                }
+            } else {
+                velocity = CGVector(dx: velocity.dx * velocityDecayOnFailure, dy: velocity.dy * velocityDecayOnFailure)
+            }
+
+            if reidentify {
+                failures = plausible ? 0 : failures + 1
+                // Let the remembered appearance follow slow changes (turning, lighting).
+                if plausible, let f = decoded.fingerprint, let r = reference {
+                    let a = reidAdapt
+                    let mixed = zip(r, f).map { (1 - a) * $0 + a * $1 }
+                    let n = mixed.reduce(0) { $0 + $1 * $1 }.squareRoot() + 1e-6
+                    reference = mixed.map { $0 / n }
+                }
             }
 
             // Reactive half: hand the tracker outcome to the detector, then fold the IoU and
@@ -205,6 +313,23 @@ final class FrameWorker: @unchecked Sendable {
                             drops: drops, spec: spec, motion: 0, motionMS: 0,
                             start: frameStart, error: error.localizedDescription))
         }
+    }
+
+    private func looksLikeObject(_ fingerprint: [Float]?) -> Bool {
+        guard let fingerprint, let reference else { return false }
+        return zip(fingerprint, reference).reduce(0) { $0 + $1.0 * $1.1 } >= reidThreshold
+    }
+
+    /// `box` (measured on an image from `promptTime`) moved along the velocity to an image taken at `time`.
+    /// Keeps at least half the box on screen, then clips to the frame.
+    private func predicted(_ box: CGRect, toTime time: CFTimeInterval, in size: CGSize) -> CGRect {
+        let dt = CGFloat(time - promptTime)
+        guard dt > 0 else { return box }
+        var moved = box.offsetBy(dx: velocity.dx * dt, dy: velocity.dy * dt)
+        moved.origin.x = min(max(moved.origin.x, -box.width / 2), size.width - box.width / 2)
+        moved.origin.y = min(max(moved.origin.y, -box.height / 2), size.height - box.height / 2)
+        let clipped = moved.intersection(CGRect(origin: .zero, size: size))
+        return clipped.isNull || clipped.isEmpty ? box : clipped
     }
 
     private func result(size: CGSize, mask: CGImage?, encoded: Bool,

@@ -1,0 +1,117 @@
+{
+ "args": {
+  "davis": "/Users/macbookair/Desktop/tinyml/project/data/DAVIS",
+  "split": "val",
+  "videos": "",
+  "max_frames": 0,
+  "encoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMImageEncoder.mlpackage",
+  "decoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMPromptDecoderFixed.mlpackage",
+  "encoder_unit": "gpu",
+  "decoder_unit": "gpu",
+  "trackers": "old,guarded",
+  "strides": "1,2,4",
+  "select": "argmax,mask0",
+  "fps": 0,
+  "enc_ms": 0,
+  "dec_ms": 0,
+  "tag": "baseline"
+ },
+ "summary": [
+  {
+   "config": "old/s1/argmax",
+   "objects": 61,
+   "JF": 49.40698223806358,
+   "J": 44.52504156699638,
+   "F": 54.28892290913079,
+   "fail": 52.181535717561324
+  },
+  {
+   "config": "old/s1/mask0",
+   "objects": 61,
+   "JF": 45.548507230133055,
+   "J": 39.75739069404385,
+   "F": 51.33962376622227,
+   "fail": 58.38783958168102
+  },
+  {
+   "config": "old/s2/argmax",
+   "objects": 61,
+   "JF": 44.39330788748626,
+   "J": 39.358483051628156,
+   "F": 49.42813272334436,
+   "fail": 57.61095873820194
+  },
+  {
+   "config": "old/s2/mask0",
+   "objects": 61,
+   "JF": 40.73961855789324,
+   "J": 35.19735627329147,
+   "F": 46.28188084249501,
+   "fail": 62.497606005307425
+  },
+  {
+   "config": "old/s4/argmax",
+   "objects": 61,
+   "JF": 36.051672593953704,
+   "J": 31.36096647937926,
+   "F": 40.74237870852815,
+   "fail": 67.53975318665812
+  },
+  {
+   "config": "old/s4/mask0",
+   "objects": 61,
+   "JF": 34.00420510297965,
+   "J": 28.669740849415454,
+   "F": 39.33866935654384,
+   "fail": 70.64514955379568
+  },
+  {
+   "config": "guarded/s1/argmax",
+   "objects": 61,
+   "JF": 44.64405321059186,
+   "J": 39.70541166361001,
+   "F": 49.58269475757373,
+   "fail": 57.40401766415104
+  },
+  {
+   "config": "guarded/s1/mask0",
+   "objects": 61,
+   "JF": 39.89246866474757,
+   "J": 33.69817061777479,
+   "F": 46.08676671172033,
+   "fail": 65.61748573593111
+  },
+  {
+   "config": "guarded/s2/argmax",
+   "objects": 61,
+   "JF": 40.1854873959162,
+   "J": 34.608666118476236,
+   "F": 45.76230867335616,
+   "fail": 63.86318777005043
+  },
+  {
+   "config": "guarded/s2/mask0",
+   "objects": 61,
+   "JF": 37.27605266886355,
+   "J": 30.514404257335915,
+   "F": 44.03770108039118,
+   "fail": 69.12666259506128
+  },
+  {
+   "config": "guarded/s4/argmax",
+   "objects": 61,
+   "JF": 35.38725018434816,
+   "J": 29.856594470837873,
+   "F": 40.91790589785846,
+   "fail": 70.01482033487503
+  },
+  {
+   "config": "guarded/s4/mask0",
+   "objects": 61,
+   "JF": 33.25173580447197,
+   "J": 26.677083250190158,
+   "F": 39.826388358753775,
+   "fail": 73.736037338705
+  }
+ ]
+}

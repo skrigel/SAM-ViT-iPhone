@@ -31,6 +31,9 @@ final class Segmenter: @unchecked Sendable {
         /// Thresholding the logits, tinting the mask and finding its bbox — CPU work,
         /// broken out because the PDF reports it as its own `Mask→box` column.
         let maskBoxMS: Double
+        /// The object's appearance: mean embedding vector over the mask, unit length.
+        /// `nil` if the mask covers no embedding cell. Used to re-identify the object.
+        let fingerprint: [Float]?
 
         var decodeMS: Double { decoderMS + maskBoxMS }
     }
@@ -185,9 +188,117 @@ final class Segmenter: @unchecked Sendable {
         }
 
         let (image, maskBox) = Self.render(masks: masks, index: best, frameSize: frameSize, promptScale: promptScale)
+        let fingerprint = Self.fingerprint(embedding: embedding, masks: masks, index: best)
         return Decoded(mask: image, box: maskBox, iou: bestIoU,
                        decoderMS: (predictEnd - start) * 1000,
-                       maskBoxMS: (CACurrentMediaTime() - predictEnd) * 1000)
+                       maskBoxMS: (CACurrentMediaTime() - predictEnd) * 1000,
+                       fingerprint: fingerprint)
+    }
+
+    // MARK: - Appearance (re-identification)
+
+    /// Calls `body` with each embedding channel as a 64×64 Float array, whatever the stored dtype.
+    private static func withChannels(_ embedding: MLMultiArray, _ body: (_ channels: Int, _ side: Int,
+                                                                        _ value: (Int, Int, Int) -> Float) -> Void) {
+        let channels = embedding.shape[1].intValue, side = embedding.shape[3].intValue
+        let s = embedding.strides.map(\.intValue)
+        switch embedding.dataType {
+        case .float16:
+            embedding.withUnsafeBufferPointer(ofType: Float16.self) { p in
+                body(channels, side) { c, y, x in Float(p[c * s[1] + y * s[2] + x * s[3]]) }
+            }
+        case .float32:
+            embedding.withUnsafeBufferPointer(ofType: Float.self) { p in
+                body(channels, side) { c, y, x in p[c * s[1] + y * s[2] + x * s[3]] }
+            }
+        default:
+            body(channels, side) { c, y, x in
+                embedding[[0, NSNumber(value: c), NSNumber(value: y), NSNumber(value: x)]].floatValue
+            }
+        }
+    }
+
+    /// Mean embedding vector over the cells at least half covered by the chosen mask (logit > 0).
+    private static func fingerprint(embedding: MLMultiArray, masks: MLMultiArray, index: Int) -> [Float]? {
+        let maskSide = masks.shape[3].intValue                 // 256
+        let gridSide = embedding.shape[3].intValue             // 64
+        let ms = masks.strides.map(\.intValue)
+        let covered: [(Int, Int)]
+        switch masks.dataType {
+        case .float16:
+            covered = masks.withUnsafeBufferPointer(ofType: Float16.self) { p in
+                coveredCells(maskSide: maskSide, gridSide: gridSide) { y, x in
+                    Float(p[index * ms[1] + y * ms[2] + x * ms[3]])
+                }
+            }
+        case .float32:
+            covered = masks.withUnsafeBufferPointer(ofType: Float.self) { p in
+                coveredCells(maskSide: maskSide, gridSide: gridSide) { y, x in
+                    p[index * ms[1] + y * ms[2] + x * ms[3]]
+                }
+            }
+        default:
+            covered = coveredCells(maskSide: maskSide, gridSide: gridSide) { y, x in
+                masks[[0, NSNumber(value: index), NSNumber(value: y), NSNumber(value: x)]].floatValue
+            }
+        }
+        guard !covered.isEmpty else { return nil }
+
+        var f: [Float] = []
+        withChannels(embedding) { channels, _, value in
+            f = (0..<channels).map { c in
+                covered.reduce(Float(0)) { $0 + value(c, $1.0, $1.1) } / Float(covered.count)
+            }
+        }
+        return normalized(f)
+    }
+
+    private static func coveredCells(maskSide: Int, gridSide: Int, _ maskAt: (Int, Int) -> Float) -> [(Int, Int)] {
+        let k = maskSide / gridSide                            // 4 mask pixels per embedding cell
+        var cells: [(Int, Int)] = []
+        for gy in 0..<gridSide {
+            for gx in 0..<gridSide {
+                var on = 0
+                for y in (gy * k)..<(gy * k + k) { for x in (gx * k)..<(gx * k + k) where maskAt(y, x) > 0 { on += 1 } }
+                if on * 2 > k * k { cells.append((gy, gx)) }
+            }
+        }
+        return cells
+    }
+
+    private static func normalized(_ v: [Float]) -> [Float] {
+        let n = v.reduce(0) { $0 + $1 * $1 }.squareRoot() + 1e-6
+        return v.map { $0 / n }
+    }
+
+    /// A box of `size` (frame pixels) centred on the embedding cell that looks most like `reference`,
+    /// searching only cells inside the real image (not the letterbox padding). Uses the cached embedding.
+    func searchBox(reference: [Float], size: CGSize) -> CGRect? {
+        guard let embedding else { return nil }
+        var best = (score: -Float.infinity, y: 0, x: 0)
+        let side = embedding.shape[3].intValue
+        let cell = Self.promptSide / CGFloat(side) / promptScale  // frame pixels per cell
+        let rows = min(side, Int((frameSize.height / cell).rounded(.up)))
+        let cols = min(side, Int((frameSize.width / cell).rounded(.up)))
+        Self.withChannels(embedding) { channels, _, value in
+            for y in 0..<rows {
+                for x in 0..<cols {
+                    var dot: Float = 0, norm: Float = 0
+                    for c in 0..<channels {
+                        let v = value(c, y, x)
+                        dot += v * reference[c]
+                        norm += v * v
+                    }
+                    let score = dot / (norm.squareRoot() + 1e-6)
+                    if score > best.score { best = (score, y, x) }
+                }
+            }
+        }
+        let center = CGPoint(x: (CGFloat(best.x) + 0.5) * cell, y: (CGFloat(best.y) + 0.5) * cell)
+        let box = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
+                         width: size.width, height: size.height)
+            .intersection(CGRect(origin: .zero, size: frameSize))
+        return box.isNull || box.isEmpty ? nil : box
     }
 
     /// Crops the low-res logits to the unpadded region, thresholds at 0, returns a tinted image
