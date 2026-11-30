@@ -1,0 +1,93 @@
+{
+ "args": {
+  "davis": "/Users/macbookair/Desktop/tinyml/project/data/DAVIS",
+  "split": "val",
+  "videos": "",
+  "max_frames": 0,
+  "encoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMImageEncoder.mlpackage",
+  "decoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMPromptDecoderFixed.mlpackage",
+  "encoder_unit": "gpu",
+  "decoder_unit": "gpu",
+  "trackers": "old,old+specks,old+enconly",
+  "strides": "1,2,4",
+  "select": "argmax",
+  "fps": 0,
+  "enc_ms": 0,
+  "dec_ms": 0,
+  "tag": "ablation_specks_enconly"
+ },
+ "summary": [
+  {
+   "config": "old/s1/argmax",
+   "objects": 61,
+   "JF": 49.40698223806358,
+   "J": 44.52504156699638,
+   "F": 54.28892290913079,
+   "fail": 52.181535717561324
+  },
+  {
+   "config": "old/s2/argmax",
+   "objects": 61,
+   "JF": 44.39330788748626,
+   "J": 39.358483051628156,
+   "F": 49.42813272334436,
+   "fail": 57.61095873820194
+  },
+  {
+   "config": "old/s4/argmax",
+   "objects": 61,
+   "JF": 36.051672593953704,
+   "J": 31.36096647937926,
+   "F": 40.74237870852815,
+   "fail": 67.53975318665812
+  },
+  {
+   "config": "old+specks/s1/argmax",
+   "objects": 61,
+   "JF": 45.8125937825403,
+   "J": 40.863245645608984,
+   "F": 50.76194191947161,
+   "fail": 56.757473054017005
+  },
+  {
+   "config": "old+specks/s2/argmax",
+   "objects": 61,
+   "JF": 39.95302370626386,
+   "J": 34.89758450104806,
+   "F": 45.00846291147968,
+   "fail": 63.370065497883544
+  },
+  {
+   "config": "old+specks/s4/argmax",
+   "objects": 61,
+   "JF": 34.47938456217579,
+   "J": 29.73524044491845,
+   "F": 39.22352867943313,
+   "fail": 69.68696061686119
+  },
+  {
+   "config": "old+enconly/s1/argmax",
+   "objects": 61,
+   "JF": 49.40698223806358,
+   "J": 44.52504156699638,
+   "F": 54.28892290913079,
+   "fail": 52.181535717561324
+  },
+  {
+   "config": "old+enconly/s2/argmax",
+   "objects": 61,
+   "JF": 41.02638706777194,
+   "J": 35.61014818742783,
+   "F": 46.442625948116046,
+   "fail": 61.98270816691036
+  },
+  {
+   "config": "old+enconly/s4/argmax",
+   "objects": 61,
+   "JF": 34.77766495008447,
+   "J": 29.485709402886396,
+   "F": 40.06962049728254,
+   "fail": 70.65009257951968
+  }
+ ]
+}

@@ -1,0 +1,150 @@
+{
+ "args": {
+  "davis": "/Users/macbookair/Desktop/tinyml/project/data/DAVIS",
+  "split": "val",
+  "videos": "",
+  "max_frames": 0,
+  "encoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMImageEncoder.mlpackage",
+  "decoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMPromptDecoderFixed.mlpackage",
+  "encoder_unit": "gpu",
+  "decoder_unit": "gpu",
+  "trackers": "old,old+motion",
+  "strides": "1,4",
+  "margins": "0.02,0.05,0.1,0.2",
+  "select": "argmax",
+  "fps": 0,
+  "enc_ms": 0,
+  "dec_ms": 0,
+  "tag": "margin_motion"
+ },
+ "summary": [
+  {
+   "config": "old/s1/argmax/m0.02",
+   "objects": 61,
+   "JF": 49.40698223806358,
+   "J": 44.52504156699638,
+   "F": 54.28892290913079,
+   "fail": 52.181535717561324
+  },
+  {
+   "config": "old/s1/argmax/m0.05",
+   "objects": 61,
+   "JF": 47.6183727128244,
+   "J": 42.372070270316684,
+   "F": 52.86467515533209,
+   "fail": 56.12023437858467
+  },
+  {
+   "config": "old/s1/argmax/m0.1",
+   "objects": 61,
+   "JF": 37.77627421594273,
+   "J": 32.33537051534312,
+   "F": 43.21717791654234,
+   "fail": 66.70151389277727
+  },
+  {
+   "config": "old/s1/argmax/m0.2",
+   "objects": 61,
+   "JF": 30.9440351035523,
+   "J": 25.276617945918233,
+   "F": 36.61145226118636,
+   "fail": 75.02448739293868
+  },
+  {
+   "config": "old/s4/argmax/m0.02",
+   "objects": 61,
+   "JF": 36.051672593953704,
+   "J": 31.36096647937926,
+   "F": 40.74237870852815,
+   "fail": 67.53975318665812
+  },
+  {
+   "config": "old/s4/argmax/m0.05",
+   "objects": 61,
+   "JF": 36.682944425330305,
+   "J": 32.372886825592246,
+   "F": 40.993002025068364,
+   "fail": 67.23977053787459
+  },
+  {
+   "config": "old/s4/argmax/m0.1",
+   "objects": 61,
+   "JF": 32.94952709761034,
+   "J": 28.511527649748984,
+   "F": 37.3875265454717,
+   "fail": 71.39919487029574
+  },
+  {
+   "config": "old/s4/argmax/m0.2",
+   "objects": 61,
+   "JF": 28.55448501934991,
+   "J": 24.551796897119043,
+   "F": 32.557173141580776,
+   "fail": 76.91559471620393
+  },
+  {
+   "config": "old+motion/s1/argmax/m0.02",
+   "objects": 61,
+   "JF": 56.00900742337921,
+   "J": 51.39677479660142,
+   "F": 60.62124005015698,
+   "fail": 43.468793894386444
+  },
+  {
+   "config": "old+motion/s1/argmax/m0.05",
+   "objects": 61,
+   "JF": 49.115078903227506,
+   "J": 44.577668283659506,
+   "F": 53.6524895227955,
+   "fail": 51.97191504501399
+  },
+  {
+   "config": "old+motion/s1/argmax/m0.1",
+   "objects": 61,
+   "JF": 36.00427000665988,
+   "J": 30.149534143165464,
+   "F": 41.859005870154306,
+   "fail": 68.83035018950821
+  },
+  {
+   "config": "old+motion/s1/argmax/m0.2",
+   "objects": 61,
+   "JF": 30.423537520651788,
+   "J": 25.135196828792385,
+   "F": 35.71187821251121,
+   "fail": 74.80274483757451
+  },
+  {
+   "config": "old+motion/s4/argmax/m0.02",
+   "objects": 61,
+   "JF": 37.722799148361105,
+   "J": 33.53761811757954,
+   "F": 41.90798017914265,
+   "fail": 64.11597717297458
+  },
+  {
+   "config": "old+motion/s4/argmax/m0.05",
+   "objects": 61,
+   "JF": 37.12411809356888,
+   "J": 33.004262051840136,
+   "F": 41.24397413529764,
+   "fail": 66.72256118094828
+  },
+  {
+   "config": "old+motion/s4/argmax/m0.1",
+   "objects": 61,
+   "JF": 32.664502087795434,
+   "J": 28.501799879573625,
+   "F": 36.82720429601724,
+   "fail": 71.64763057216824
+  },
+  {
+   "config": "old+motion/s4/argmax/m0.2",
+   "objects": 61,
+   "JF": 28.45983679896578,
+   "J": 24.532612151338913,
+   "F": 32.38706144659264,
+   "fail": 76.686593533172
+  }
+ ]
+}

@@ -1,0 +1,70 @@
+{
+ "args": {
+  "davis": "/Users/macbookair/Desktop/tinyml/project/data/DAVIS",
+  "split": "val",
+  "videos": "",
+  "max_frames": 0,
+  "encoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMImageEncoder.mlpackage",
+  "decoder": "/Users/macbookair/Desktop/tinyml/project/SAM-ViT-iPhone/iPhone-SAM-ViT/Models/SAMPromptDecoderFixed.mlpackage",
+  "encoder_unit": "gpu",
+  "decoder_unit": "gpu",
+  "trackers": "old+motion",
+  "strides": "1,4",
+  "margins": "0,0.01,0.02",
+  "select": "argmax",
+  "fps": 0,
+  "enc_ms": 0,
+  "dec_ms": 0,
+  "tag": "small_margin_motion"
+ },
+ "summary": [
+  {
+   "config": "old+motion/s1/argmax/m0",
+   "objects": 61,
+   "JF": 36.189301415239115,
+   "J": 31.18413364215175,
+   "F": 41.19446918832648,
+   "fail": 68.34984785878969
+  },
+  {
+   "config": "old+motion/s1/argmax/m0.01",
+   "objects": 61,
+   "JF": 47.62304119616701,
+   "J": 42.9569651798627,
+   "F": 52.289117212471325,
+   "fail": 54.223506405756325
+  },
+  {
+   "config": "old+motion/s1/argmax/m0.02",
+   "objects": 61,
+   "JF": 56.00900742337921,
+   "J": 51.39677479660142,
+   "F": 60.62124005015698,
+   "fail": 43.468793894386444
+  },
+  {
+   "config": "old+motion/s4/argmax/m0",
+   "objects": 61,
+   "JF": 31.40594282995453,
+   "J": 26.251001730947166,
+   "F": 36.56088392896189,
+   "fail": 74.78344344662344
+  },
+  {
+   "config": "old+motion/s4/argmax/m0.01",
+   "objects": 61,
+   "JF": 34.6888854654878,
+   "J": 30.178640418273233,
+   "F": 39.199130512702375,
+   "fail": 69.17986382125346
+  },
+  {
+   "config": "old+motion/s4/argmax/m0.02",
+   "objects": 61,
+   "JF": 37.722799148361105,
+   "J": 33.53761811757954,
+   "F": 41.90798017914265,
+   "fail": 64.11597717297458
+  }
+ ]
+}
