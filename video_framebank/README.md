@@ -42,7 +42,7 @@ bash setup.sh
 
 `setup.sh` clones EdgeTAM and EfficientViT into `third_party/` at the commits we used, applies a one-line EdgeTAM
 patch (needed on Apple GPUs), downloads both public checkpoints (EdgeTAM 56 MB, L0 139 MB) and installs the packages.
-It works on macOS (MPS) and Linux (CUDA).
+Tested from a clean Python 3.12 venv on macOS (Apple GPU); Linux with CUDA uses the same steps.
 
 ## 2. Track a video
 

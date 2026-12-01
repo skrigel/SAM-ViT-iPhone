@@ -27,5 +27,6 @@ mkdir -p EdgeTAM/checkpoints efficientvit/assets/checkpoints/efficientvit_sam
 python -m pip install -q torch torchvision
 SAM2_BUILD_CUDA=0 python -m pip install -q -e EdgeTAM   # sam2 package + hydra; no CUDA extension needed
 python -m pip install -q timm einops onnx onnxsim opencv-python av pycocotools \
+  "git+https://github.com/facebookresearch/segment-anything.git" \
   "git+https://github.com/davisvideochallenge/davis2017-evaluation.git"
-python -c "import sam2, timm, torch; print('setup ok, torch', torch.__version__)"
+cd .. && python -c "import sys; sys.argv=['x']; import final_eval, common; common.load_model('efficientvit-sam-l0'); print('setup ok')"
