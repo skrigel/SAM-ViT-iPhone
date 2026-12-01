@@ -423,6 +423,9 @@ final class RunModel {
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: ProcessInfo.thermalStateDidChangeNotification) {
                 self?.thermal = ProcessInfo.processInfo.thermalState
+                // Into Points of Interest as well: a throttle event has to be visible on the
+                // same timeline as the power lanes to be worth anything.
+                if let label = self?.thermalText { Signposts.thermalChanged(to: label) }
             }
         }
     }

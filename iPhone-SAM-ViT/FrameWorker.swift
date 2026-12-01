@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 import QuartzCore
+import os
 
 /// One processed frame, handed to the UI.
 struct FrameResult: @unchecked Sendable {
@@ -176,7 +177,9 @@ final class FrameWorker: @unchecked Sendable {
             // Queried before the gate so predictive sources (IMU, Vision) can pull an encode
             // forward on *this* frame. Reactive sources (box) return last frame's reading.
             let motionStart = CACurrentMediaTime()
-            let motion = detector.motion(at: now, buffer: buffer)
+            let motion = Signposts.frames.withIntervalSignpost(Signposts.motionName) {
+                detector.motion(at: now, buffer: buffer)
+            }
             let motionMS = (CACurrentMediaTime() - motionStart) * 1000
 
             // A predictive source can raise the rate before the deadline check below.
@@ -193,7 +196,13 @@ final class FrameWorker: @unchecked Sendable {
             let mustEncode = forced || !segmenter.hasEmbedding
             let willEncode = clock.shouldEncode(now: now, force: mustEncode)
 
-            let timing = willEncode ? try segmenter.encode(buffer) : nil
+            // Signposted only when it actually runs, so the interval count in a trace is the
+            // encode count: the stride is readable off the timeline without the CSV.
+            let timing = willEncode
+                ? try Signposts.frames.withIntervalSignpost(Signposts.encodeName) {
+                    try segmenter.encode(buffer)
+                }
+                : nil
 
             // A new prompt starts with no motion: velocity measured from the drawn box onwards.
             if lock.withLock({ defer { resetMotion = false }; return resetMotion }) {
@@ -211,7 +220,9 @@ final class FrameWorker: @unchecked Sendable {
 
             // The box sent to SAM: moved along the velocity for the time since it was measured.
             var sent = predictMotion ? predicted(current, toTime: embeddingTime, in: size) : current
-            var decoded = try segmenter.decode(box: sent)
+            var decoded = try Signposts.frames.withIntervalSignpost(Signposts.decodeName) {
+                try segmenter.decode(box: sent)
+            }
             var base = current            // the prompt this frame started from (compare-and-set token)
 
             // Re-identification: does the mask still look like the object we started with?
@@ -224,7 +235,11 @@ final class FrameWorker: @unchecked Sendable {
                     // Lost for a while: look for the object everywhere, at its last known size.
                     if failures + 1 >= reidLostAfter, let reference,
                        let candidate = segmenter.searchBox(reference: reference, size: current.size) {
-                        let retry = try segmenter.decode(box: candidate)
+                        // Same name as the ordinary decode: a re-id retry is a second decoder
+                        // run on the same frame, and its cost belongs in the decoder's total.
+                        let retry = try Signposts.frames.withIntervalSignpost(Signposts.decodeName) {
+                            try segmenter.decode(box: candidate)
+                        }
                         if looksLikeObject(retry.fingerprint),
                            lock.withLock({ () -> Bool in
                                guard prompt == current else { return false }

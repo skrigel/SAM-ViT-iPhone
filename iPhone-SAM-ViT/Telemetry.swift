@@ -118,6 +118,9 @@ final class TelemetryLog: @unchecked Sendable {
     private var rows: [FrameRow] = []       // retained for the summary; ~1800 rows per minute
     private var frameCount = 0
     private var pending: [String] = []
+    /// Open Points-of-Interest interval for the current run, so an Instruments trace can be
+    /// range-selected to exactly this run. Paired with `runID` in the signpost message.
+    private var runInterval: OSSignpostIntervalState?
 
     private(set) var isRecording = false
     private(set) var currentURL: URL?
@@ -148,6 +151,13 @@ final class TelemetryLog: @unchecked Sendable {
             self.pending = []
             self.isRecording = true
             self.currentURL = url
+            // Both IDs go in the message so the trace is self-describing: a range selection
+            // in Instruments names the CSV it belongs to without any cross-referencing.
+            self.runInterval = Signposts.runs.beginInterval(
+                Signposts.runName,
+                id: Signposts.runs.makeSignpostID(),
+                "\(id, privacy: .public) \(config.configID, privacy: .public)"
+            )
         }
 
         queue.async {
@@ -181,9 +191,16 @@ final class TelemetryLog: @unchecked Sendable {
     func stop(loadMS: Double = 0, firstPredictMS: Double = 0) -> RunSummary? {
         guard isRecording else { return nil }
 
-        let (capturedRows, id, cfg, started) = lock.withLock {
+        let (capturedRows, id, cfg, started, interval) = lock.withLock {
             isRecording = false
-            return (rows, runID, config, startedAt)
+            defer { runInterval = nil }
+            return (rows, runID, config, startedAt, runInterval)
+        }
+        // Closed on every path, including the empty-run one below: an interval left open
+        // runs to the end of the trace and silently swallows every later run's power data.
+        if let interval {
+            Signposts.runs.endInterval(Signposts.runName, interval,
+                                       "frames \(capturedRows.count, privacy: .public)")
         }
         guard !capturedRows.isEmpty else {
             queue.async { self.closeHandle() }
