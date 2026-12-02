@@ -1,0 +1,8 @@
+timestamp,device,variant,model,units,miou_gt,agreement_fp32,encoder_p50_ms,encoder_p90_ms,load_ms,objects,thermal_start,thermal_end,error
+20261202-150555,"iPhone18,1",PyTorch FP32 (Mac),PyTorch,fp32,74.51,100,,,,61,,,
+20261202-150555,"iPhone18,1","Stock, GPU",SAMImageEncoder,cpuAndGPU,63.45,70.86,15.19,15.29,2,61,nominal,nominal,
+20261202-150555,"iPhone18,1","Stock, Neural Engine",SAMImageEncoder,cpuAndNeuralEngine,14.16,16.27,9.94,10.26,1100,61,nominal,nominal,
+20261202-150555,"iPhone18,1","Stock, all (Core ML picks)",SAMImageEncoder,all,14.16,16.27,9.92,10.16,989,61,nominal,nominal,
+20261202-150555,"iPhone18,1","Stock, CPU",SAMImageEncoder,cpuOnly,72.95,86.74,36.59,41.97,75,61,nominal,nominal,
+20261202-150555,"iPhone18,1","ANE-safe, Neural Engine",SAMImageEncoderANE,cpuAndNeuralEngine,74.62,99.06,17.56,17.86,1536,61,nominal,nominal,
+20261202-150555,"iPhone18,1","ANE-safe, GPU",SAMImageEncoderANE,cpuAndGPU,74.48,99.10,15.67,15.82,135,61,nominal,nominal,

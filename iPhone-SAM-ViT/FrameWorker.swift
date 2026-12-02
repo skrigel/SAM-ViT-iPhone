@@ -77,6 +77,10 @@ final class FrameWorker: @unchecked Sendable {
     var reidAdapt: Float = 0.1
 
     private let segmenter: Segmenter
+    /// Frame-bank mode (FrameBankTracker): memory replaces box feedback, motion prediction, re-ID and stride.
+    /// Set from the main actor via `setFrameBank`; read on the frame queue under the lock.
+    private var frameBank: FrameBankTracker?     // guarded by lock
+    private var useFrameBank = false             // guarded by lock
     private let lock = NSLock()
     private var prompt: CGRect?         // frame pixels; guarded by lock
     private var dropped = 0             // guarded by lock
@@ -119,6 +123,16 @@ final class FrameWorker: @unchecked Sendable {
             prompt = rect
             // A new prompt invalidates the tracking state; start it on a fresh embedding.
             if rect != nil { forceNextEncode = true; resetMotion = true }
+        }
+    }
+
+    /// Switches frame-bank mode. Tracking restarts from the current box on the next frame.
+    func setFrameBank(_ tracker: FrameBankTracker?, enabled: Bool) {
+        lock.withLock {
+            frameBank = tracker
+            useFrameBank = enabled && tracker != nil
+            forceNextEncode = true
+            resetMotion = true
         }
     }
 
@@ -168,6 +182,12 @@ final class FrameWorker: @unchecked Sendable {
             publish?(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
                             drops: drops, spec: spec, motion: 0, motionMS: 0,
                             start: frameStart, error: nil))
+            return
+        }
+
+        if let tracker = lock.withLock({ useFrameBank ? frameBank : nil }) {
+            processFrameBank(buffer, box: current, tracker: tracker, size: size, drops: drops, spec: spec,
+                             start: frameStart)
             return
         }
 
@@ -327,6 +347,30 @@ final class FrameWorker: @unchecked Sendable {
             publish?(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
                             drops: drops, spec: spec, motion: 0, motionMS: 0,
                             start: frameStart, error: error.localizedDescription))
+        }
+    }
+
+    /// Frame-bank mode: every frame is encoded; the drawn box only starts the track (a new box restarts it).
+    /// The box is not updated from the mask: the memory does the tracking.
+    private func processFrameBank(_ buffer: CVPixelBuffer, box: CGRect, tracker: FrameBankTracker, size: CGSize,
+                                  drops: Int, spec: StrideSpec, start: CFTimeInterval) {
+        let restart = lock.withLock { defer { resetMotion = false }; return resetMotion } || !tracker.isTracking
+        do {
+            let out = restart ? try tracker.start(buffer, box: box) : try tracker.track(buffer)
+            let now = CACurrentMediaTime()
+            publish?(FrameResult(
+                frameSize: size, mask: out.mask, encoded: true,
+                preprocessMS: out.preprocessMS, encoderMS: out.encoderMS,
+                // "decoder" here is everything after the encoder: memory attention + mask decoder + memory encoder.
+                decoderMS: out.memoryAttentionMS + out.decoderMS + out.memoryEncoderMS,
+                maskBoxMS: out.maskBoxMS, totalMS: (now - start) * 1000,
+                iou: out.visible, dropped: drops, timestamp: now, error: nil,
+                strideLabel: "frame bank", encodeHzTarget: clock.cameraHz, encodeHzRealized: 0, realizedStride: 1,
+                motionSource: detector.source, motion: 0, motionMS: 0))
+        } catch {
+            publish?(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
+                            drops: drops, spec: spec, motion: 0, motionMS: 0,
+                            start: start, error: error.localizedDescription))
         }
     }
 
