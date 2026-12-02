@@ -30,11 +30,50 @@ against PyTorch, the same problem as the app's L0 encoder.
 2. **The Swift code matches the Python reference.** `FrameBankTracker.swift`, compiled into a Mac command-line tool,
    gives **pixel-identical masks** to the Python mirror of the same algorithm (`sim_app_davis.py`) on all 66 frames of
    DAVIS dogs-jump.
-3. **Pending: full DAVIS score of the Core ML pipeline.** The Python mirror will run on all of DAVIS 2017 val (box start);
+3. **On DAVIS, in Swift, on an M2 Mac** (`framebank_check/`, after the fix below): the tracked box overlaps the
+   ground truth by 0.91–0.98 on 10 single-object videos (blackswan, breakdance, camel, cows, dance-twirl, dog,
+   drift-straight, goat, libby, parkour), also at 1920x1080, in portrait and with every 3rd frame dropped.
+   **Both car videos fail** (car-roundabout 0.01, car-shadow 0.02); see open issues.
+4. **Pending: full DAVIS score of the Core ML pipeline.** The Python mirror will run on all of DAVIS 2017 val (box start);
    the PyTorch reference for that protocol is 70.4 J&F. On dogs-jump it tracks all 3 dogs, with mean IoU 0.87–0.95 against
    EdgeTAM's masks.
 
+## Fixed: NaN masks from an uncleared memory bank (Dec 2)
+
+**Symptom on the iPhone:** the mask did not follow the object, and was sometimes the inverse of it. In the run CSV the
+`iou` column (object visibility) was exactly 0.5702 on every tracked frame, and 1.0 every 5–6 frames.
+
+**Cause:** `fillBank` sets the mask of empty rows to -1e4 but never wrote their `memory` / `memory_pos` values, and an
+`MLMultiArray` is not zeroed when allocated. On the first tracked frames most of the 3648 rows are empty and held
+leftover bytes (up to 5e37, and NaN). The mask only zeroes an empty row's attention weight, and 0 × NaN (or × inf after
+the FP16 cast) is still NaN, so `pix_feat_with_mem` was all NaN. NaN logits give object score 0.2825 →
+sigmoid 0.5702 and an empty mask. The 1.0 frames were probably ones where the leftover bytes happened to be finite,
+so attention worked on a bank partly filled with garbage; that would also explain masks that looked like the inverse
+of the object.
+
+On an M1 Pro the fresh allocation happened to be zero, so the earlier checks passed. On an M2 Mac and the iPhone it is not.
+
+**Fix:** `fillBank` clears `memory` and `memoryPos` before filling them (4 lines).
+
+**Not a fix (tried and reverted):** with the image encoder on the CPU, the cars tracked. But compared with PyTorch, its
+`vision_feats` are wrong on the CPU (cosine 0.76–0.92) and right on the GPU (0.997), so the cars tracking there was
+luck. `FBEncoder` stays on the GPU.
+
+## Open issues
+
+1. **Cars are lost immediately.** car-roundabout and car-shadow: the start frame and the first tracked frame are
+   fine, then from the second tracked frame (when the first recent frame enters the bank) the object score goes
+   negative and stays negative, so the mask is empty. It happens with every model on the GPU and with memory
+   attention or the decoders on the CPU, so it is not one model's precision. Worth checking in `sim_app_davis.py`
+   and PyTorch on car-roundabout: if PyTorch also loses it, it's the model; if not, something in the Swift bank
+   differs.
+2. **Speed on the iPhone 17 Pro** (Debug build, one run): encoder ~60 ms, memory attention + decoder + memory
+   encoder ~85 ms, so 4–5 frames per second. Measure again in a Release build: Debug turns off Swift optimization,
+   which is why "maskbox" (`floats()` plus rendering) took ~65 ms.
+
 ## Test on the phone
+
+**Use a Release build for any timing** (Product → Scheme → Edit Scheme → Run → Build Configuration → Release).
 
 1. Open `iPhone-SAM-ViT.xcodeproj`, pick your team under Signing, and run on the iPhone. The deployment target is 26.6;
    Xcode 26.3 warns, as on `profiling`.

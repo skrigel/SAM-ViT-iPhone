@@ -235,7 +235,7 @@ final class RunModel {
 
     var config: RunConfig {
         RunConfig(encoderModel: useFrameBank ? "FrameBank-L0+adapters+EdgeTAMmemory" : modelName,
-                  encoderUnits: "cpuAndGPU", decoderUnits: useFrameBank ? "cpuAndGPU" : "all",
+                  encoderUnits: "cpuAndGPU", decoderUnits: "cpuAndGPU",
                   stride: strideSpec, motionSource: motionSource,
                   motionParams: motionParams, cameraHz: cameraHz, scene: scene)
     }

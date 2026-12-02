@@ -61,6 +61,8 @@ final class FrameBankTracker: @unchecked Sendable {
 
     /// Defaults from the Mac profile (sam_quant/video/coreml/PROFILING.md): everything on the GPU was fastest, and
     /// both encoders produce wrong FP16 outputs on the Neural Engine, so they must not get `.all`.
+    /// Keep the image encoder off the CPU too: its `vision_feats` there have cosine 0.76-0.92 against PyTorch,
+    /// against 0.997 on the GPU (M2 Mac, DAVIS frames).
     /// `directory`: load .mlpackage files from there instead of the app bundle (for the Mac check tool).
     func load(encoderUnits: MLComputeUnits = .cpuAndGPU, memoryUnits: MLComputeUnits = .cpuAndGPU,
               decoderUnits: MLComputeUnits = .cpuAndGPU, directory: URL? = nil) async throws {
@@ -210,6 +212,10 @@ final class FrameBankTracker: @unchecked Sendable {
         let pos = memoryPos.dataPointer.bindMemory(to: Float.self, capacity: Self.rows * D)
         let mask = memoryMask.dataPointer.bindMemory(to: Float.self, capacity: Self.rows)
         for i in 0..<Self.rows { mask[i] = emptyMask }
+        // Empty rows must hold finite values: the mask only zeroes their attention weight, and 0 x NaN (or x inf after
+        // the FP16 cast) is still NaN. MLMultiArray memory is not zeroed on allocation, so clear it every time.
+        mem.update(repeating: 0, count: Self.rows * D)
+        pos.update(repeating: 0, count: Self.rows * D)
 
         func put(slot: Int, feats: [Float], posCode: [Float], age: Int) {
             let code = tpos[age]
