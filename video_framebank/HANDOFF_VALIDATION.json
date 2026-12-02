@@ -1,0 +1,47 @@
+{
+  "platform": "macOS native Swift",
+  "compute_units": "CPU_ONLY",
+  "frames": 18,
+  "min_iou": 0.9999313870115613,
+  "mean_iou": 0.9999830440842893,
+  "ious": [
+    0.9999894105936421,
+    0.9999892805076751,
+    0.999977991746905,
+    0.9999313870115613,
+    0.9999526599207054,
+    1.0,
+    1.0,
+    0.9999872338252566,
+    0.9999870816054981,
+    0.9999866798092548,
+    0.9999863561322364,
+    0.9999858541277655,
+    0.9999850005249816,
+    0.9999846191706657,
+    1.0,
+    1.0,
+    1.0,
+    0.9999512385410572
+  ],
+  "preprocess_checks": "exact on reference frame and five synthetic geometries, including BGRA stride",
+  "state_checks": "40 entries: packing, eviction, pointer order, bfloat16 ties, invalid entry, reset",
+  "worker_checks": "clear, same-box reselect, mode change during inference, queued result invalidation",
+  "reset_replay_max_error": 0,
+  "source_sha256": {
+    "FrameBankState.swift": "25e4a0843157ec17019aee9e124a855b2a3574de29bc3a64ffc0e28685d07494",
+    "FrameBankTracker.swift": "e15f7ea05fcaac2f5615042a404096ed6e6890dfa01f370a7390ad5be41dee94",
+    "FrameBankImage.swift": "a0945f7ede5d99463fc752406951e5b3fc0a70d5da9bdae1bc313420c8bc9a1d",
+    "FrameWorker.swift": "186f351c8217fcc09c2109fcf7822801bd184c7d0ee8458c1de435ed4e425ec8",
+    "ImageCheck.swift": "f95d86fd162796aeaedfc14aab93567a817bb4d882efb17dd7259c704f37dc1a",
+    "NativeCheck.swift": "56d0e65d7f634e31a6b8a8807ad3f69d89a15821b90fe9e157e9a72fc14c9c8c",
+    "ReplayCheck.swift": "aebb5ca7d82c331803664692a6087d29ac3866fc2ad533c4c853425bf41a6cde",
+    "StateCheck.swift": "06daead2c929cee29bb0f4eb2439f4b59ca6463561566a96c37e057b63de90a0",
+    "TensorCheck.swift": "729c26394261cf6451e4e382c23a810e3ba3ea0f9bbdbc8f87c33d1df2c8bea5",
+    "WorkerCheck.swift": "d8fee6bef6b6d2bd804333806ca134edf1d07a8e8059488805c7e8bc20308ca5"
+  },
+  "limitations": [
+    "Mac native reference tests only; see results/iphone for separate phone timing",
+    "One 18-frame clip; not a DAVIS benchmark"
+  ]
+}

@@ -43,6 +43,10 @@ final class CameraSource: NSObject, @unchecked Sendable {
         }
     }
 
+    func onFrameQueue(_ work: @escaping @Sendable () -> Void) {
+        frameQueue.async(execute: work)
+    }
+
     func stop() {
         sessionQueue.async {
             if self.session.isRunning { self.session.stopRunning() }

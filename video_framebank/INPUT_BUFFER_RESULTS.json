@@ -1,0 +1,44 @@
+{
+  "change": "Direct normalization into MLMultiArray, optimized resize fixed on for A and B",
+  "local_checks": "passed: five exact input geometries; 72 replay masks exactly equal; ABBA order and cancellation",
+  "source_sha256": {
+    "iPhone-SAM-ViT/FrameBankImage.swift": "6ab5f2238608cb5b4bd96ba38688f44f37828ae9409f3f278b1941d2590964e8",
+    "iPhone-SAM-ViT/ReplayBenchmark.swift": "5b9d8169800491061daf049f5fac21e46458a754731f07ece22d21b4b1bd2606",
+    "iPhone-SAM-ViT/ReplayView.swift": "a8dfbc2dd3e66f3ff1ba109cc3043e743e41908a14f8152de888e7f0f34b683c",
+    "video_framebank/tests/ImageCheck.swift": "f95d86fd162796aeaedfc14aab93567a817bb4d882efb17dd7259c704f37dc1a",
+    "video_framebank/tests/ReplayCheck.swift": "1bc719ca0522deea795fe9a681ac365216c5f3fa0bc16494c368a5ffe218aaf9"
+  },
+  "live_state": "Optimized resize enabled; direct input candidate disabled pending replay",
+  "phone_performance": {
+    "variants": {
+      "A-original": {
+        "frames": 36,
+        "mean_total_ms": 292.1880486112766,
+        "mean_preprocess_ms": 18.79890162050894
+      },
+      "B-fast": {
+        "frames": 36,
+        "mean_total_ms": 288.4740740742018,
+        "mean_preprocess_ms": 17.331922453397258
+      }
+    },
+    "total_saved_ms": 3.7139745370748187,
+    "total_reduction_pct": 1.2710905030944075,
+    "preprocess_saved_ms": 1.4669791671116812,
+    "preprocess_reduction_pct": 7.80353659338936,
+    "all_masks_exactly_equal": true,
+    "all_thermal_nominal": true,
+    "low_power_ever_enabled": false,
+    "pass_mean_total_ms": [
+      290.8142314817168,
+      286.7941342595562,
+      290.1540138888474,
+      293.5618657408365
+    ],
+    "limits": [
+      "One ABBA trial, 36 frames per method",
+      "Some total-time improvement comes from stages that did not change; cannot attribute all 3.71 ms to the input buffer",
+      "Not a live-camera FPS result"
+    ]
+  }
+}

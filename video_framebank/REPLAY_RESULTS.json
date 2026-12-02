@@ -1,0 +1,41 @@
+{
+  "local_test": "passed",
+  "checks": [
+    "early cancellation",
+    "ABBA ordering",
+    "72 timed frames",
+    "all masks exactly identical",
+    "saved JSON report"
+  ],
+  "source_sha256": {
+    "iPhone-SAM-ViT/ReplayView.swift": "c1edb52614f914e8106645e0fcf9f025d19a9461040eaf704eb8846c73d198b7",
+    "iPhone-SAM-ViT/ReplayBenchmark.swift": "5f4723b6264db76cf2418cff5984d401b5ace262c25e7ef490ba7c60b911a88d",
+    "iPhone-SAM-ViT/FrameBankTracker.swift": "b5121e1cb7e06b9de18be48fde8fd53ae17e6945677d916d0145fe4648b7eb82",
+    "video_framebank/tests/ReplayCheck.swift": "1bc719ca0522deea795fe9a681ac365216c5f3fa0bc16494c368a5ffe218aaf9",
+    "iPhone-SAM-ViT/FrameBankState.swift": "70c2718936b6e1f4c6452268daaeadd3cc0c7ca905af722684f8bc293ebea433",
+    "iPhone-SAM-ViT/FrameBankImage.swift": "80feef8b6c14473ca9379faa62fc6230e914399d96a718b4ebcc1e33db869a36"
+  },
+  "fixture_sha256": {
+    "rgb_000.bin": "76acd2d6f4b45067ce601615db957cb72a49efad53200e844fa31acf0b6a1ead",
+    "rgb_001.bin": "eec9c95e82a518f818f3e436bc3efd1e7ec31a1eac909aa2774720ae10f3b140",
+    "rgb_002.bin": "055abf261ca20b60d635ab8f85707ba7adfb93cef9d6ceb5ba003d22ac59e83d",
+    "rgb_003.bin": "04b2042efdc155957b76d49d05655d028466c2349ff82bb0742ae4b64b278b37",
+    "rgb_004.bin": "43332075d14b2322cff386346d08949bbe40987c91ea8de239f8a47f8ebacc4a",
+    "rgb_005.bin": "c2a7acd4d8fd3c98e5edd8fa0b6c55f9761f5c43d40ae2b4e69c81263812a09e",
+    "rgb_006.bin": "81425426ae08648e5acb19092faec2ec9c58c5bc08838811c8cf8672733b3e76",
+    "rgb_007.bin": "3a9081e72a3e10a37be0d68ab8fdf287e23b752685d8ccbe5910d8b9cd6ecfbb",
+    "rgb_008.bin": "de20cbebac2eff660312e9ae5b82b4c77473906a0902ddab9e6cb290af817fa6",
+    "rgb_009.bin": "ebd5bac1c00c4a93981beda84af7f6b5a0e063a06406ed37571465e83395c304",
+    "rgb_010.bin": "a754fc2d6bb48cab4f49db2dde1166967b511ade0c6c44e12286a38b0e1d0050",
+    "rgb_011.bin": "5ba084ddc1cdd1733dc56aa29e67ea480a8577a0d4d14ee2604d24a9df8f1ece",
+    "rgb_012.bin": "3f4daa57c6a944aac8a350c6d4f01f611a9a2a3af38c85fbe27f98050c09568e",
+    "rgb_013.bin": "8bdb4149940407c0a3da0090be276a11adc6fb63e9c3b3658622a480218937d7",
+    "rgb_014.bin": "f47e56442db1a55994d0936454436839e3d1dcf02ef47dad8aeffd5fa4c4763b",
+    "rgb_015.bin": "e6874942750c390e0e06d8510f875b8cacc7c87affda01edd36b8c8240c39ad1",
+    "rgb_016.bin": "e4ab54634050d29c38d27ba7ed458e441f4c0683e1bc58b2e4a2efbd9f93b7d6",
+    "rgb_017.bin": "be438c7e08d3d851ec1f85fc9affa766a90f15e155957e3fb230519e6e6352a9"
+  },
+  "phone_comparison": "pending",
+  "bundled_fixture_checksums": "all 18 match source",
+  "background_typecheck": "passed with MainActor default isolation; runner explicitly nonisolated"
+}

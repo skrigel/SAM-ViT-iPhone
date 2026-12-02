@@ -1,0 +1,12 @@
+# Install after setup.sh, in a separate Python 3.12 environment.
+# Tested conversion stack; do not allow setup.sh to upgrade it afterward.
+torch==2.7.0
+torchvision==0.22.0
+numpy==2.2.6
+ml-dtypes==0.5.3
+coremltools==9.0
+# setup.sh installs ONNX for upstream utilities; this version matches ml-dtypes above.
+onnx==1.18.0
+
+# Match the RGB resize pass order in the captured reference and Swift preprocessor.
+pillow==13.0.0

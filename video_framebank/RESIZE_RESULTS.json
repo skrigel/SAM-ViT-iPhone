@@ -1,0 +1,14 @@
+{
+  "test": "resize-only ABBA",
+  "local_replay": "passed: 72 frames, exact masks, cancellation and ABBA order",
+  "preprocessing": "exact old/new and Pillow-reference match on five geometries including portrait and one-pixel input",
+  "source_sha256": {
+    "iPhone-SAM-ViT/FrameBankImage.swift": "19e66b1adf95cb1801a8b4cc8b6d36728c080f07109236fd16308d236432c180",
+    "iPhone-SAM-ViT/ReplayBenchmark.swift": "87a9181bd0fe0e9492b2ae074d9f99ed17635c3bb78e431f1deb3551ec07dfa5",
+    "iPhone-SAM-ViT/ReplayView.swift": "0784964a780bf822d229398ea2441895cccc3761ad5eb37042c575a68123eec6",
+    "video_framebank/tests/ImageCheck.swift": "71692da0dd98d050850eeae022fd6d3ad1a5409e71c7b227573f99a021ea7bf7",
+    "video_framebank/tests/ReplayCheck.swift": "1bc719ca0522deea795fe9a681ac365216c5f3fa0bc16494c368a5ffe218aaf9"
+  },
+  "live_resize_path": "original; candidate enabled only in B passes of Image resize replay",
+  "phone_performance": "pending"
+}

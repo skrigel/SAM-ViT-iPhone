@@ -1,0 +1,46 @@
+{
+  "platform": "macOS native Swift",
+  "compute_units": "CPU_ONLY",
+  "frames": 18,
+  "min_iou": 0.9999313870115613,
+  "mean_iou": 0.9999830440842893,
+  "ious": [
+    0.9999894105936421,
+    0.9999892805076751,
+    0.999977991746905,
+    0.9999313870115613,
+    0.9999526599207054,
+    1.0,
+    1.0,
+    0.9999872338252566,
+    0.9999870816054981,
+    0.9999866798092548,
+    0.9999863561322364,
+    0.9999858541277655,
+    0.9999850005249816,
+    0.9999846191706657,
+    1.0,
+    1.0,
+    1.0,
+    0.9999512385410572
+  ],
+  "preprocess_checks": "exact on reference frame and five synthetic geometries, including BGRA stride",
+  "state_checks": "40 entries: packing, eviction, pointer order, bfloat16 ties, invalid entry, reset",
+  "worker_checks": "clear, same-box reselect, mode change during inference, queued result invalidation",
+  "reset_replay_max_error": 0,
+  "source_sha256": {
+    "FrameBankState.swift": "fe3de76e881aa80a7aeab82d2f577e795d16ee6d60cc104dabb8417d345c365a",
+    "FrameBankTracker.swift": "7d9ab02f8108266b8f54b54deaf1e4e6a16f2f2d2950c3fc6a1efcec98bca769",
+    "FrameBankImage.swift": "9af1ac0cc4f4e9dcc776845bf5caa02d30893d8c00485550131025c5e0c0e8ed",
+    "FrameWorker.swift": "6c6cedcb84c70261528901ea6d005b20913553ff1869578d5f80ad25b42e2850",
+    "ImageCheck.swift": "56a19db0400039a545b2fc8f3fed53aab543d3e3f2393ab02396ee00a4504562",
+    "NativeCheck.swift": "130b1b842d84cc942c1d709417e3eb478ea140c5944cf5b50427a2a558b85205",
+    "StateCheck.swift": "0ee62998a1d0dd618cd75bb5bb4c2b91159d06040fef86a4ab1bddb1bd26f18d",
+    "WorkerCheck.swift": "f92eb8994d1b85138a8bf5edec779cd59406db6367cf78dbe9c56a186bce39b1"
+  },
+  "limitations": [
+    "iOS target not built: Xcode/iOS SDK unavailable",
+    "No live iPhone camera or performance measurement",
+    "One 18-frame clip; not a DAVIS benchmark"
+  ]
+}

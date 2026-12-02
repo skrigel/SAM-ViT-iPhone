@@ -4,8 +4,25 @@ import Foundation
 import QuartzCore
 import os
 
+enum TrackingMode: String, CaseIterable, Codable, Sendable {
+    case baseline, frameBank, frameBankGPU
+    var isFrameBank: Bool { self != .baseline }
+    var label: String {
+        switch self {
+        case .baseline: return "Box feedback"
+        case .frameBank: return "Frame bank (verification)"
+        case .frameBankGPU: return "Frame bank (GPU test)"
+        }
+    }
+}
+
 /// One processed frame, handed to the UI.
 struct FrameResult: @unchecked Sendable {
+    var generation: UInt64 = 0
+    var presenceLogit: Float? = nil
+    var memoryAttentionMS: Double = 0
+    var memoryEncoderMS: Double = 0
+    var bankFrames: Int = 0
     let frameSize: CGSize
     let mask: CGImage?
     /// True when the encoder ran this frame (false means the cached embedding was reused).
@@ -77,7 +94,13 @@ final class FrameWorker: @unchecked Sendable {
     var reidAdapt: Float = 0.1
 
     private let segmenter: Segmenter
+    private weak var camera: CameraSource?
     private let lock = NSLock()
+    private var generation: UInt64 = 0
+    private var mode: TrackingMode = .baseline
+    private var activeGeneration: UInt64 = .max // frame-queue only
+    private var activeSize = CGSize.zero
+    private var frameBank: FrameBankTracker? // frame-queue only
     private var prompt: CGRect?         // frame pixels; guarded by lock
     private var dropped = 0             // guarded by lock
     private var spec: StrideSpec = .every(1)   // guarded by lock
@@ -110,16 +133,47 @@ final class FrameWorker: @unchecked Sendable {
 
     /// Wired here (a nonisolated type) so the closures aren't inferred as main-actor isolated.
     func attach(to camera: CameraSource) {
+        self.camera = camera
         camera.onFrame = { [self] buffer in process(buffer) }
         camera.onDrop = { [self] in lock.withLock { dropped += 1 } }
     }
 
-    func setPrompt(_ rect: CGRect?) {
-        lock.withLock {
+    @discardableResult
+    func setPrompt(_ rect: CGRect?) -> UInt64 {
+        let token = lock.withLock {
+            generation &+= 1
             prompt = rect
             // A new prompt invalidates the tracking state; start it on a fresh embedding.
-            if rect != nil { forceNextEncode = true; resetMotion = true }
+            forceNextEncode = true; resetMotion = true
+            return generation
         }
+        // Release the old history even if capture has stopped; never mutate it concurrently.
+        camera?.onFrameQueue { [weak self] in
+            guard let self, self.isCurrent(token), self.activeGeneration != token else { return }
+            self.frameBank?.reset()
+        }
+        return token
+    }
+
+    @discardableResult
+    func setMode(_ mode: TrackingMode) -> UInt64 {
+        lock.withLock {
+            self.mode = mode
+            generation &+= 1
+            prompt = nil
+            forceNextEncode = true
+            resetMotion = true
+            return generation
+        }
+    }
+
+    func isCurrent(_ token: UInt64) -> Bool { lock.withLock { generation == token } }
+
+    private func emit(_ output: FrameResult, token: UInt64) {
+        guard isCurrent(token) else { return }
+        var stamped = output
+        stamped.generation = token
+        publish?(stamped)
     }
 
     /// The experiment knobs. Free to change — they take effect on the next frame.
@@ -140,10 +194,34 @@ final class FrameWorker: @unchecked Sendable {
     private func process(_ buffer: CVPixelBuffer) {
         let frameStart = CACurrentMediaTime()
         let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
-        let (current, drops, spec, cameraHz, forced) = lock.withLock {
+        let (current, drops, spec, cameraHz, forced, token, mode) = lock.withLock {
             let f = forceNextEncode
             forceNextEncode = false
-            return (prompt, dropped, self.spec, self.cameraHz, f)
+            return (prompt, dropped, self.spec, self.cameraHz, f, generation, self.mode)
+        }
+
+        if activeSize != .zero && activeSize != size && current != nil && mode.isFrameBank {
+            frameBank?.reset()
+            lock.withLock { if generation == token { prompt = nil } }
+            var output = result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
+                                drops: drops, spec: spec, motion: 0, motionMS: 0, start: frameStart,
+                                error: "Camera dimensions changed. Select the object again.")
+            output.generation = token
+            emit(output, token: token)
+            activeSize = size
+            return
+        }
+        if activeGeneration != token || activeSize != size {
+            frameBank?.reset()
+            clock.reset()
+            velocity = .zero; reference = nil; failures = 0; lastCenterTime = nil
+            activeGeneration = token
+            activeSize = size
+        }
+        if mode.isFrameBank {
+            processFrameBank(buffer, current: current, size: size, drops: drops,
+                             cameraHz: cameraHz, token: token, start: frameStart, accelerated: mode == .frameBankGPU)
+            return
         }
 
         // Swap detectors here rather than in `configure`, so the outgoing one is never
@@ -165,9 +243,9 @@ final class FrameWorker: @unchecked Sendable {
 
         guard let current else {
             // No prompt yet: nothing to track, and the clock shouldn't start ticking.
-            publish?(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
+            emit(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
                             drops: drops, spec: spec, motion: 0, motionMS: 0,
-                            start: frameStart, error: nil))
+                            start: frameStart, error: nil), token: token)
             return
         }
 
@@ -242,7 +320,7 @@ final class FrameWorker: @unchecked Sendable {
                         }
                         if looksLikeObject(retry.fingerprint),
                            lock.withLock({ () -> Bool in
-                               guard prompt == current else { return false }
+                               guard generation == token, prompt == current else { return false }
                                prompt = candidate
                                return true
                            }) {
@@ -276,7 +354,7 @@ final class FrameWorker: @unchecked Sendable {
                     .intersection(CGRect(origin: .zero, size: size))
                 // Don't overwrite a prompt the user set while this frame was in flight.
                 let updated = lock.withLock { () -> Bool in
-                    guard prompt == base else { return false }
+                    guard generation == token, prompt == base else { return false }
                     prompt = next
                     return true
                 }
@@ -319,15 +397,62 @@ final class FrameWorker: @unchecked Sendable {
                 plausible: plausible
             ))
 
-            publish?(result(size: size, mask: decoded.mask, encoded: willEncode, timing: timing,
+            emit(result(size: size, mask: decoded.mask, encoded: willEncode, timing: timing,
                             decoded: decoded, drops: drops, spec: spec,
                             motion: motion ?? 0, motionMS: motionMS,
-                            start: frameStart, error: nil))
+                            start: frameStart, error: nil), token: token)
         } catch {
-            publish?(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
+            emit(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
                             drops: drops, spec: spec, motion: 0, motionMS: 0,
-                            start: frameStart, error: error.localizedDescription))
+                            start: frameStart, error: error.localizedDescription), token: token)
         }
+    }
+
+    private func processFrameBank(_ buffer: CVPixelBuffer, current: CGRect?, size: CGSize,
+                                  drops: Int, cameraHz: Double, token: UInt64, start: CFTimeInterval, accelerated: Bool) {
+        var mask: CGImage?, output: FrameBankTracker.Output?, errorText: String?
+        var preprocessMS = 0.0, renderMS = 0.0
+        if let current {
+            do {
+                if frameBank?.accelerated != accelerated {
+                    frameBank = nil
+                    frameBank = try FrameBankTracker(directory: FrameBankTracker.bundledDirectory(), accelerated: accelerated)
+                }
+                let t = CACurrentMediaTime()
+                let image = try FrameBankImage.prepare(buffer)
+                preprocessMS = (CACurrentMediaTime() - t) * 1000
+                guard isCurrent(token) else { frameBank?.reset(); return }
+                let box = [Float(current.minX / size.width * 1024), Float(current.minY / size.height * 1024),
+                           Float(current.maxX / size.width * 1024), Float(current.maxY / size.height * 1024)]
+                output = try frameBank?.process(image: image, box: box)
+                guard isCurrent(token) else { frameBank?.reset(); return }
+                if let output {
+                    let t = CACurrentMediaTime()
+                    mask = FrameBankImage.overlay(output.logits, width: Int(size.width), height: Int(size.height))
+                    renderMS = (CACurrentMediaTime() - t) * 1000
+                }
+            } catch {
+                frameBank?.reset()
+                errorText = error.localizedDescription
+                // Require a new selection: never silently reinitialize an old box on a later frame.
+                lock.withLock { if generation == token { prompt = nil } }
+            }
+        }
+        clock.cameraHz = cameraHz
+        clock.setTarget(hz: cameraHz)
+        if output != nil { _ = clock.shouldEncode(now: start, force: true) }
+        var result = FrameResult(frameSize: size, mask: mask, encoded: output != nil,
+            preprocessMS: preprocessMS, encoderMS: output?.encoderMS ?? 0,
+            decoderMS: output?.decoderMS ?? 0, maskBoxMS: renderMS,
+            totalMS: (CACurrentMediaTime() - start) * 1000, iou: 0, dropped: drops,
+            timestamp: CACurrentMediaTime(), error: errorText, strideLabel: "frame bank: every processed frame",
+            encodeHzTarget: cameraHz, encodeHzRealized: clock.realizedHz, realizedStride: clock.realizedStride,
+            motionSource: .none, motion: 0, motionMS: 0)
+        result.presenceLogit = output?.presenceLogit
+        result.memoryAttentionMS = output?.attentionMS ?? 0
+        result.memoryEncoderMS = output?.memoryMS ?? 0
+        result.bankFrames = output?.frames ?? 0
+        emit(result, token: token)
     }
 
     private func looksLikeObject(_ fingerprint: [Float]?) -> Bool {

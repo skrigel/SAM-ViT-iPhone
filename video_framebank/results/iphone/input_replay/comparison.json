@@ -1,0 +1,32 @@
+{
+  "variants": {
+    "A-original": {
+      "frames": 36,
+      "mean_total_ms": 292.1880486112766,
+      "mean_preprocess_ms": 18.79890162050894
+    },
+    "B-fast": {
+      "frames": 36,
+      "mean_total_ms": 288.4740740742018,
+      "mean_preprocess_ms": 17.331922453397258
+    }
+  },
+  "total_saved_ms": 3.7139745370748187,
+  "total_reduction_pct": 1.2710905030944075,
+  "preprocess_saved_ms": 1.4669791671116812,
+  "preprocess_reduction_pct": 7.80353659338936,
+  "all_masks_exactly_equal": true,
+  "all_thermal_nominal": true,
+  "low_power_ever_enabled": false,
+  "pass_mean_total_ms": [
+    290.8142314817168,
+    286.7941342595562,
+    290.1540138888474,
+    293.5618657408365
+  ],
+  "limits": [
+    "One ABBA trial, 36 frames per method",
+    "Some total-time improvement comes from stages that did not change; cannot attribute all 3.71 ms to the input buffer",
+    "Not a live-camera FPS result"
+  ]
+}

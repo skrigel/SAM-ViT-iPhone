@@ -1,0 +1,34 @@
+{
+  "report": "copy-replay-45D29B4B-8606-48B9-93E5-80CEF2672896.json",
+  "variants": {
+    "A-original": {
+      "frames": 36,
+      "mean_total_ms": 297.8434004629788,
+      "median_total_ms": 306.440020833179,
+      "mean_memory_stage_ms": 34.94333558612399
+    },
+    "B-fast": {
+      "frames": 36,
+      "mean_total_ms": 296.79233912050523,
+      "median_total_ms": 304.0624166669659,
+      "mean_memory_stage_ms": 34.521798292795815
+    }
+  },
+  "mean_saved_ms": 1.051061342473588,
+  "mean_latency_reduction_pct": 0.352890593123695,
+  "all_compared_masks_exactly_equal": true,
+  "all_thermal_nominal": true,
+  "low_power_ever_enabled": false,
+  "pass_mean_total_ms": [
+    293.8409328703023,
+    293.8870416667972,
+    299.6976365742133,
+    301.84586805565533
+  ],
+  "conclusion": "Exact mask equality on the replay. Roughly 0.35% lower mean latency is too small to establish a meaningful speedup from one ABBA trial, given pass-to-pass drift.",
+  "limitations": [
+    "Only two 18-frame passes per method",
+    "Clip covers memory growth and saturation, not prolonged full-bank steady state",
+    "Timing excludes camera/UI; do not compare reciprocal timing directly with live FPS"
+  ]
+}

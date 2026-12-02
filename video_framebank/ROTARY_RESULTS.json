@@ -1,0 +1,6 @@
+{
+  "status": "Experimental; disabled for live tracking; no iPhone timings",
+  "local_replay": "216 timed frames, exact masks, 54 frames per pass (three clip cycles), one warmup and ABBA",
+  "min_foreground_pixels": 61420,
+  "state_check": "passed at 40 entries, including packing without rotary arrays"
+}

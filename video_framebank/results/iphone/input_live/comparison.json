@@ -1,0 +1,55 @@
+{
+  "resize_only": {
+    "file": "frames-20261202-015826-stride1-none.csv",
+    "frames": 120,
+    "span_s": 44.0819,
+    "update_hz": 2.6995206649441155,
+    "median_ms": {
+      "preprocess_ms": 23.9045,
+      "encoder_ms": 121.9105,
+      "decoder_ms": 49.6965,
+      "memory_attention_ms": 103.292,
+      "memory_encoder_ms": 37.467,
+      "total_ms": 341.8945
+    },
+    "thermal_counts": {
+      "nominal": 54,
+      "fair": 66
+    },
+    "low_power": [
+      "0"
+    ],
+    "errors": []
+  },
+  "resize_and_direct_input": {
+    "file": "frames-20261202-172511-stride1-none.csv",
+    "frames": 120,
+    "span_s": 41.199999999999996,
+    "update_hz": 2.888349514563107,
+    "median_ms": {
+      "preprocess_ms": 21.134999999999998,
+      "encoder_ms": 121.827,
+      "decoder_ms": 49.548,
+      "memory_attention_ms": 101.249,
+      "memory_encoder_ms": 37.42,
+      "total_ms": 335.8425
+    },
+    "thermal_counts": {
+      "nominal": 77,
+      "fair": 43
+    },
+    "low_power": [
+      "0"
+    ],
+    "errors": []
+  },
+  "fps_increase_pct": 6.99490291262137,
+  "preprocess_reduction_pct": 11.58568470371688,
+  "total_latency_reduction_pct": 1.7701366942141528,
+  "visual_quality": "User reports mask still looks good",
+  "limits": [
+    "Separate live runs, not controlled replay",
+    "New run had more nominal-temperature frames; not all FPS difference can be attributed to input buffering",
+    "No ground-truth live masks recorded"
+  ]
+}

@@ -11,6 +11,11 @@ struct MetricsView: View {
                 Section("Latency") {
                     row("Encode", model.encodeText)
                     row("Decode", model.decodeText)
+                    if model.trackingMode.isFrameBank {
+                        row("Memory attention", String(format: "%.1f ms", model.memoryAttentionMS))
+                        row("Memory encoder", String(format: "%.1f ms", model.memoryEncoderMS))
+                        row("Tracked frames", "\(model.bankFrames)")
+                    }
                 }
 
                 Section("Throughput") {
@@ -21,18 +26,23 @@ struct MetricsView: View {
                 }
 
                 Section("Quality") {
-                    row("IoU (pred)", model.iouText)
+                    if model.trackingMode.isFrameBank {
+                        row("Presence logit", model.presenceLogit.map { String(format: "%.2f", $0) } ?? "—")
+                    } else {
+                        row("IoU (pred)", model.iouText)
+                    }
                     row("Motion", model.motionText)
                 }
 
                 Section("Device") {
-                    row("Model", model.modelName)
+                    row("Model", model.config.encoderModel)
                     row("Thermal", model.thermalText)
                 }
 
                 Section("Configuration") {
-                    row("Stride", model.strideSpec.label)
-                    row("Signal", model.motionSource.label)
+                    row("Tracker", model.trackingMode.label)
+                    row("Stride", model.trackingMode.isFrameBank ? "Every processed frame" : model.strideSpec.label)
+                    row("Signal", model.config.motionSource.label)
                     row("Camera", String(format: "%.0f Hz", model.cameraHz))
                     if !model.scene.isEmpty { row("Scene", model.scene) }
                 }

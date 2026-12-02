@@ -1,0 +1,57 @@
+{
+  "cpu_release": {
+    "file": "frames-20261202-004354-stride1-none.csv",
+    "frames": 66,
+    "span_s": 38.265299999999996,
+    "update_hz": 1.698666938453377,
+    "median_ms": {
+      "preprocess_ms": 42.2675,
+      "encoder_ms": 280.905,
+      "decoder_ms": 20.5685,
+      "memory_attention_ms": 203.155,
+      "memory_encoder_ms": 33.064,
+      "maskbox_ms": 4.4615,
+      "total_ms": 593.115
+    },
+    "peak_recorded_mem_mb": 3220.2,
+    "errors": [],
+    "low_power": [
+      "0"
+    ],
+    "thermal": [
+      "fair",
+      "nominal"
+    ]
+  },
+  "gpu_release": {
+    "file": "frames-20261202-005017-stride1-none.csv",
+    "frames": 195,
+    "span_s": 74.3517,
+    "update_hz": 2.6092207710112882,
+    "median_ms": {
+      "preprocess_ms": 38.943,
+      "encoder_ms": 120.861,
+      "decoder_ms": 48.562,
+      "memory_attention_ms": 100.482,
+      "memory_encoder_ms": 37.763,
+      "maskbox_ms": 3.888,
+      "total_ms": 353.912
+    },
+    "peak_recorded_mem_mb": 2579.1,
+    "errors": [],
+    "low_power": [
+      "0"
+    ],
+    "thermal": [
+      "fair",
+      "nominal"
+    ]
+  },
+  "update_speedup": 1.5360402395227422,
+  "median_latency_reduction": 0.4032995287591783,
+  "limitations": [
+    "Separate live scenes and run durations; not a controlled replay benchmark",
+    "No saved camera frames or ground truth, so on-phone tracking quality cannot be inferred",
+    "cpuAndGPU permits GPU; actual per-operation placement not measured"
+  ]
+}

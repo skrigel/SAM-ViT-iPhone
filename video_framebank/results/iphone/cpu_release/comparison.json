@@ -1,0 +1,39 @@
+{
+  "debug": {
+    "frames": 3,
+    "update_hz": 0.10866966594944685,
+    "median_total_ms": 9205.727,
+    "median_preprocess_ms": 8146.455,
+    "peak_recorded_mem_mb": 3307.4,
+    "errors": [],
+    "thermal_states": [
+      "nominal"
+    ],
+    "low_power": [
+      "1"
+    ]
+  },
+  "release": {
+    "frames": 66,
+    "update_hz": 1.698666938453377,
+    "median_total_ms": 593.115,
+    "median_preprocess_ms": 42.2675,
+    "peak_recorded_mem_mb": 3220.2,
+    "errors": [],
+    "thermal_states": [
+      "fair",
+      "nominal"
+    ],
+    "low_power": [
+      "0"
+    ]
+  },
+  "observed_update_rate_ratio": 15.631472901035668,
+  "preprocess_speedup": 192.73567161530727,
+  "limitations": [
+    "Debug had Low Power Mode enabled; Release disabled. Difference is not solely compiler optimization.",
+    "Debug has only three samples; Release has 66. Memory-attention context sizes differ.",
+    "No ground-truth accuracy or visual alignment measurement.",
+    "Release result timestamps span 38.2653 seconds, not a sustained thermal benchmark."
+  ]
+}

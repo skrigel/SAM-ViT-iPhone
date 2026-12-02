@@ -52,6 +52,7 @@ struct RunView: View {
                     Task { await model.toggle() }
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(model.isStarting)
 
                 if model.isRunning {
                     Button(model.isRecording ? "● \(model.recordedFrames)" : "Record") {
@@ -140,6 +141,8 @@ final class RunModel {
     let camera = CameraSource()
 
     private(set) var isRunning = false
+    private(set) var isStarting = false
+    private var captureRequest: UInt64 = 0
     private(set) var hasPrompt = false
     private(set) var modelName = "—"
     private(set) var mask: CGImage?
@@ -151,6 +154,19 @@ final class RunModel {
     private(set) var droppedFrames = 0
     private(set) var thermal = ProcessInfo.processInfo.thermalState
     private(set) var errorText: String?
+
+    var trackingMode: TrackingMode = .baseline {
+        didSet {
+            guard oldValue != trackingMode else { return }
+            if isRecording { stopRecording() }
+            _ = worker?.setMode(trackingMode)
+            setPrompt(nil)
+        }
+    }
+    private(set) var memoryAttentionMS: Double = 0
+    private(set) var memoryEncoderMS: Double = 0
+    private(set) var bankFrames = 0
+    private(set) var presenceLogit: Float?
 
     // Stride experiment state.
     private(set) var strideLabel = "stride 1"
@@ -207,9 +223,11 @@ final class RunModel {
     private var lastFrameTime: CFTimeInterval = 0
 
     var config: RunConfig {
-        RunConfig(encoderModel: modelName,
-                  encoderUnits: "cpuAndGPU", decoderUnits: "all",
-                  stride: strideSpec, motionSource: motionSource,
+        RunConfig(encoderModel: trackingMode.isFrameBank ? "FrameBank-FP32" : modelName,
+                  encoderUnits: trackingMode == .frameBank ? "cpuOnly" : "cpuAndGPU",
+                  decoderUnits: trackingMode.isFrameBank ? "cpuOnly" : "cpuAndGPU",
+                  stride: trackingMode.isFrameBank ? .every(1) : strideSpec,
+                  motionSource: trackingMode.isFrameBank ? .none : motionSource,
                   motionParams: motionParams, cameraHz: cameraHz, scene: scene)
     }
 
@@ -227,8 +245,8 @@ final class RunModel {
 
     private func stopRecording() {
         isRecording = false
-        lastSummary = TelemetryLog.shared.stop(loadMS: segmenter?.loadMS ?? 0,
-                                               firstPredictMS: segmenter?.firstPredictMS ?? 0)
+        lastSummary = TelemetryLog.shared.stop(loadMS: trackingMode.isFrameBank ? 0 : (segmenter?.loadMS ?? 0),
+                                               firstPredictMS: trackingMode.isFrameBank ? 0 : (segmenter?.firstPredictMS ?? 0))
     }
 
     private func restartRecording() {
@@ -239,7 +257,7 @@ final class RunModel {
     var encodeText: String { encodeMS > 0 ? String(format: "%.1f ms", encodeMS) : "—" }
     var decodeText: String { decodeMS > 0 ? String(format: "%.1f ms", decodeMS) : "—" }
     var fpsText: String { fps > 0 ? String(format: "%.1f", fps) : "—" }
-    var iouText: String { hasPrompt && iou > 0 ? String(format: "%.2f", iou) : "—" }
+    var iouText: String { trackingMode == .baseline && hasPrompt && iou > 0 ? String(format: "%.2f", iou) : "—" }
 
     /// Target vs realized. When they diverge you're thermally limited — the gap is a result.
     var encodeRateText: String {
@@ -259,6 +277,10 @@ final class RunModel {
     /// to trust it (near 1.0 = quiet device; the PDF switches accelerator above 1.8×).
     var summaryText: String? {
         guard let s = lastSummary else { return nil }
+        if s.configID.hasPrefix("FrameBank-FP32|") {
+            return String(format: "frame bank · enc %.1f ms · total %.1f ms · %.1f Hz",
+                          s.encoder.p50, s.total.p50, s.realizedHz)
+        }
         return String(format: "enc %.1f/%.1f/%.1f  iou %.2f  %.1f Hz (%.2f×)  cont %.2f",
                       s.encoder.p50, s.encoder.p90, s.encoder.p99,
                       s.meanIoU, s.realizedHz, s.realizedStride, s.contentionRatio)
@@ -268,13 +290,14 @@ final class RunModel {
     /// thermal — the four that change what you'd do next while still holding the phone.
     var hudText: String {
         let stride = realizedStride > 0 ? String(format: "%.2f×", realizedStride) : strideSpec.label
+        if trackingMode.isFrameBank { return "frame bank \(trackingMode == .frameBankGPU ? "GPU" : "CPU") · enc \(encodeText) · \(fpsText) fps · \(thermalText)" }
         return "enc \(encodeText) · \(fpsText) fps · \(stride) · \(thermalText)"
     }
 
     /// Reading plus what it cost to take. The cost belongs on screen because a detector
     /// that runs on the frame queue perturbs the latency it's meant to manage.
     var motionText: String {
-        guard motionSource != .none else { return "off" }
+        guard trackingMode == .baseline, motionSource != .none else { return "off" }
         let value = String(format: "%.3f", motionValue)
         return motionMS > 0.05 ? value + String(format: " (%.1f ms)", motionMS) : value
     }
@@ -313,6 +336,7 @@ final class RunModel {
                 guard let self else { return }
                 Task { @MainActor in self.apply(result) }
             }
+            worker.setMode(trackingMode)
             worker.attach(to: camera)
             worker.configure(stride: strideSpec, cameraHz: cameraHz)
             self.worker = worker
@@ -322,15 +346,24 @@ final class RunModel {
     }
 
     func toggle() async {
+        guard !isStarting else { return }
+        captureRequest &+= 1
+        let request = captureRequest
         if isRunning {
+            if isRecording { stopRecording() }
+            setPrompt(nil)
             camera.stop()
             isRunning = false
         } else {
             guard worker != nil else { errorText = errorText ?? "Models not loaded."; return }
+            isStarting = true
+            defer { isStarting = false }
             do {
+                setPrompt(nil)
                 fps = 0
                 lastFrameTime = 0
                 try await camera.start()
+                guard request == captureRequest else { camera.stop(); return }
                 isRunning = true
             } catch {
                 errorText = error.localizedDescription
@@ -338,10 +371,21 @@ final class RunModel {
         }
     }
 
+    func suspend() {
+        captureRequest &+= 1
+        if isRecording { stopRecording() }
+        setPrompt(nil)
+        camera.stop()
+        isRunning = false
+    }
+
     func setPrompt(_ rect: CGRect?) {
         worker?.setPrompt(rect)
         hasPrompt = rect != nil
-        if rect == nil { mask = nil; iou = 0 }
+        mask = nil; iou = 0; presenceLogit = nil
+        errorText = nil
+        encodeMS = 0; decodeMS = 0
+        memoryAttentionMS = 0; memoryEncoderMS = 0; bankFrames = 0
     }
 
     /// Where the frame lands on screen under the preview layer's .resizeAspectFill.
@@ -355,6 +399,12 @@ final class RunModel {
     }
 
     private func apply(_ result: FrameResult) {
+        guard isRunning, worker?.isCurrent(result.generation) == true else { return }
+        if result.error != nil && trackingMode.isFrameBank { hasPrompt = false; mask = nil }
+        presenceLogit = result.presenceLogit
+        memoryAttentionMS = result.memoryAttentionMS
+        memoryEncoderMS = result.memoryEncoderMS
+        bankFrames = result.bankFrames
         if lastFrameTime > 0, result.timestamp > lastFrameTime {
             let instant = 1 / (result.timestamp - lastFrameTime)
             fps = fps == 0 ? instant : fps * 0.9 + instant * 0.1
@@ -365,6 +415,7 @@ final class RunModel {
         droppedFrames = result.dropped
         if let error = result.error { errorText = error }
 
+        if result.error != nil && !hasPrompt { record(result) }
         guard hasPrompt else { return }   // ignore results from before a Clear
         mask = result.mask
 
@@ -406,6 +457,10 @@ final class RunModel {
         row.maskBoxMS = result.maskBoxMS
         row.totalMS = result.totalMS
         row.iou = result.iou
+        row.presenceLogit = result.presenceLogit
+        row.memoryAttentionMS = result.memoryAttentionMS
+        row.memoryEncoderMS = result.memoryEncoderMS
+        row.bankFrames = result.bankFrames
         row.motion = result.motion
         row.motionMS = result.motionMS
         row.encodeHzTarget = result.encodeHzTarget

@@ -1,0 +1,31 @@
+{
+  "variants": {
+    "A-original": {
+      "frames": 36,
+      "mean_total_ms": 305.0535949069955,
+      "mean_preprocess_ms": 35.65665277756125
+    },
+    "B-fast": {
+      "frames": 36,
+      "mean_total_ms": 290.6606516203283,
+      "mean_preprocess_ms": 20.03352199082858
+    }
+  },
+  "preprocess_reduction_pct": 43.81547220429034,
+  "total_reduction_pct": 4.718168717551197,
+  "total_saved_ms": 14.392943286667219,
+  "all_masks_identical": true,
+  "low_power_ever_enabled": false,
+  "thermal_note": "A0 and both B passes nominal throughout; A3 shifts to fair partway through. Both B means also beat the initial nominal A pass.",
+  "pass_mean_total_ms": [
+    300.62769444409946,
+    288.8771412037588,
+    292.44416203689775,
+    309.4794953698915
+  ],
+  "limits": [
+    "One 18-frame landscape clip, two passes per method",
+    "Final A pass warmed; pooled speedup is approximate",
+    "Live portrait-camera benefit not measured yet"
+  ]
+}

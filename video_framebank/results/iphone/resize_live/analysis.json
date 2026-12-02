@@ -1,0 +1,17 @@
+{
+  "derived_from": "Included raw CSVs; regenerated because prior local comparison file was unreadable",
+  "runs": {
+    "frames-20261202-015826-stride1-none.csv": {
+      "frames": 120,
+      "update_hz": 2.6995206649441155,
+      "preprocess_median_ms": 23.9045,
+      "total_median_ms": 341.8945
+    },
+    "frames-20261202-011411-stride1-none.csv": {
+      "frames": 152,
+      "update_hz": 2.7359681975405277,
+      "preprocess_median_ms": 38.7505,
+      "total_median_ms": 348.6005
+    }
+  }
+}

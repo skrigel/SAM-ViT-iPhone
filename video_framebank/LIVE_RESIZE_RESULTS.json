@@ -1,0 +1,106 @@
+{
+  "change": "FrameBankImage.prepare selects optimizedResize=true",
+  "checks": "ImageCheck passed: five exact Pillow geometries, old/new equality, BGRA stride and channel order",
+  "controlled_replay": "14.393 ms lower mean total, identical masks; see controlled-resize-replay/comparison.json",
+  "source_sha256": {
+    "iPhone-SAM-ViT/ComputePlanDump.swift": "e46581a5f44752fbda84a85cd6d58ff7e2140eb81a31a616e33832a43d2a343a",
+    "iPhone-SAM-ViT/RunView.swift": "e2692688e8b7495ad90994da67b7354fad2c967c264cf5f9201edc856e5126b1",
+    "iPhone-SAM-ViT/FrameWorker.swift": "186f351c8217fcc09c2109fcf7822801bd184c7d0ee8458c1de435ed4e425ec8",
+    "iPhone-SAM-ViT/MetricsView.swift": "d1f5c1a71b2427a97a0c77abfac08bae49dae52d906a05dc7459775e8ca31291",
+    "iPhone-SAM-ViT/FrameBankImage.swift": "1df44fe4bf12234c402e6237bf18c7dd52fffa1a3934d4bcd0c83d8dfa8006ca",
+    "iPhone-SAM-ViT/FrameBankState.swift": "70c2718936b6e1f4c6452268daaeadd3cc0c7ca905af722684f8bc293ebea433",
+    "iPhone-SAM-ViT/ParamsView.swift": "3341ec013b50c9b5f05570f31d41e56a2a188c960cb942da524d1372c4c83d8c",
+    "iPhone-SAM-ViT/ComputePlanView.swift": "f3592a9383d9f4d414d1ba1e8d70e69b6474ae7d0bc58ee3e95d068e2d4e8bbd",
+    "iPhone-SAM-ViT/Signposts.swift": "6244bc99d7e1f5bdab74bf1876f4a77c334ac11982a75310ed5bbb6b53fbd246",
+    "iPhone-SAM-ViT/ReplayBenchmark.swift": "87a9181bd0fe0e9492b2ae074d9f99ed17635c3bb78e431f1deb3551ec07dfa5",
+    "iPhone-SAM-ViT/CameraSource.swift": "8d5a194f0cf57761b092c25c9a45499df96c32c6f1a3c3aae398a8fa1bb9531d",
+    "iPhone-SAM-ViT/MyApp.swift": "87635f5c975c5fd8fae9f775c68241b4e87a755b28cdb2abf31c54c7c0de928d",
+    "iPhone-SAM-ViT/MotionDetector.swift": "45e88da290fec6bef27325e4ad563145a33b2b607b86335178dbbac3863057db",
+    "iPhone-SAM-ViT/FrameBankTracker.swift": "b5121e1cb7e06b9de18be48fde8fd53ae17e6945677d916d0145fe4648b7eb82",
+    "iPhone-SAM-ViT/StridePolicy.swift": "005ffd97bc3f90bdc1819018d2ed42c05d1796bb486a9c9f9f81dd074e019644",
+    "iPhone-SAM-ViT/Segmenter.swift": "84824f3d02ff73bdb3f331013b10760e249a43726d9c0fd104d99fafe4795390",
+    "iPhone-SAM-ViT/Telemetry.swift": "a3d3482050e58cd049a35d2243fb2a09eac73c565fcb10c3b008bbeb6712d694",
+    "iPhone-SAM-ViT/ContentView.swift": "9cde33757490489c242d3e23dc1c791ac0f1be78516e9d38b4f4c4a3922f656f",
+    "iPhone-SAM-ViT/ReplayView.swift": "0784964a780bf822d229398ea2441895cccc3761ad5eb37042c575a68123eec6",
+    "iPhone-SAM-ViT/DeviceMonitor.swift": "33e04d4d32e3c7e1d47650b30ce6f77037869f63a87cefbba73b436919934c2e",
+    "iPhone-SAM-ViT/TelemetryExportView.swift": "43253782cf648fe19bb2c2c3079370642933951b2480a6f6e764c6cad20ee0ca"
+  },
+  "live_phone_measurement": {
+    "original_gpu": {
+      "file": "frames-20261202-005017-stride1-none.csv",
+      "frames": 195,
+      "span_s": 74.3517,
+      "update_hz": 2.6092207710112882,
+      "median_ms": {
+        "preprocess_ms": 38.943,
+        "encoder_ms": 120.861,
+        "decoder_ms": 48.562,
+        "memory_attention_ms": 100.482,
+        "memory_encoder_ms": 37.763,
+        "total_ms": 353.912
+      },
+      "thermal_counts": {
+        "nominal": 86,
+        "fair": 109
+      },
+      "low_power": [
+        "0"
+      ],
+      "errors": []
+    },
+    "recent_pre_resize_nominal_fair_run": {
+      "file": "frames-20261202-011411-stride1-none.csv",
+      "frames": 152,
+      "span_s": 55.1907,
+      "update_hz": 2.7359681975405277,
+      "median_ms": {
+        "preprocess_ms": 38.7505,
+        "encoder_ms": 120.1045,
+        "decoder_ms": 47.7625,
+        "memory_attention_ms": 99.697,
+        "memory_encoder_ms": 37.489000000000004,
+        "total_ms": 348.6005
+      },
+      "thermal_counts": {
+        "nominal": 67,
+        "fair": 85
+      },
+      "low_power": [
+        "0"
+      ],
+      "errors": []
+    },
+    "optimized_resize": {
+      "file": "frames-20261202-015826-stride1-none.csv",
+      "frames": 120,
+      "span_s": 44.0819,
+      "update_hz": 2.6995206649441155,
+      "median_ms": {
+        "preprocess_ms": 23.9045,
+        "encoder_ms": 121.9105,
+        "decoder_ms": 49.6965,
+        "memory_attention_ms": 103.292,
+        "memory_encoder_ms": 37.467,
+        "total_ms": 341.8945
+      },
+      "thermal_counts": {
+        "nominal": 54,
+        "fair": 66
+      },
+      "low_power": [
+        "0"
+      ],
+      "errors": []
+    },
+    "preprocessing_reduction_vs_recent_pct": 38.311763719177826,
+    "median_total_reduction_vs_recent_pct": 1.923692019948342,
+    "conclusion": "Live preprocessing is clearly lower, matching controlled replay direction. Overall latency is modestly lower, but update rate is essentially unchanged versus the recent cool pre-change run.",
+    "visual_quality": "User reports mask still looks good; no ground-truth live masks recorded",
+    "limitations": [
+      "Separate live scenes and durations, not a controlled FPS comparison",
+      "Both comparable runs include nominal/fair thermal states",
+      "Earlier serious-thermal recording and latest baseline-tracker recording excluded from primary comparison"
+    ]
+  },
+  "installation": "Release build succeeded and installed on iPhone 15 Pro"
+}

@@ -37,6 +37,10 @@ struct FrameRow: Sendable {
     var decoderMS: Double = 0
     var maskBoxMS: Double = 0
     var totalMS: Double = 0
+    var presenceLogit: Float?
+    var memoryAttentionMS: Double = 0
+    var memoryEncoderMS: Double = 0
+    var bankFrames = 0
     var iou: Float = 0
     var motion: Double = 0
     var motionMS: Double = 0
@@ -160,13 +164,14 @@ final class TelemetryLog: @unchecked Sendable {
             )
         }
 
+        let configJSON = try? JSONEncoder().encode(config)
         queue.async {
             FileManager.default.createFile(atPath: url.path, contents: nil)
             self.handle = try? FileHandle(forWritingTo: url)
             // `#` comment lines carry the full config verbatim; pandas skips them with
             // `comment='#'`, and nothing about the run has to be reconstructed by hand.
             var preamble = "# runID,\(id)\n# configID,\(config.configID)\n"
-            if let json = try? JSONEncoder().encode(config),
+            if let json = configJSON,
                let text = String(data: json, encoding: .utf8) {
                 preamble += "# config,\(Self.escape(text))\n"
             }
@@ -249,7 +254,7 @@ final class TelemetryLog: @unchecked Sendable {
 
         guard let data = text.data(using: .utf8) else { return }
         if exists, let handle = try? FileHandle(forWritingTo: url) {
-            try? handle.seekToEnd()
+            _ = try? handle.seekToEnd()
             try? handle.write(contentsOf: data)
             try? handle.close()
         } else {
@@ -327,7 +332,7 @@ final class TelemetryLog: @unchecked Sendable {
         "dropped", "fps",
         "thermal", "low_power", "mem_mb", "cpu_pct",
         "stride", "motion_source", "encoder_model", "encoder_units", "decoder_units",
-        "camera_hz", "error"
+        "camera_hz", "error", "presence_logit", "memory_attention_ms", "memory_encoder_ms", "bank_frames"
     ].joined(separator: ",")
 
     static let summaryHeader = [
@@ -347,14 +352,16 @@ final class TelemetryLog: @unchecked Sendable {
         [
             runID, config.configID, escape(config.scene), "\(r.frame)", f(r.t, 4), r.encoded ? "1" : "0",
             f(r.preprocessMS), f(r.encoderMS), f(r.decoderMS), f(r.maskBoxMS), f(r.totalMS),
-            f(Double(r.iou), 4), f(r.motion, 5), f(r.motionMS),
+            config.encoderModel == "FrameBank-FP32" ? "" : f(Double(r.iou), 4), f(r.motion, 5), f(r.motionMS),
             f(r.encodeHzTarget), f(r.encodeHzRealized), f(r.realizedStride, 3),
             "\(r.dropped)", f(r.fps),
             r.device.thermalLabel, r.device.lowPowerMode ? "1" : "0",
             f(r.device.availableMemoryMB, 1), f(r.device.cpuPercent, 1),
             config.stride.label, config.motionSource.rawValue,
             escape(config.encoderModel), config.encoderUnits, config.decoderUnits,
-            f(config.cameraHz, 1), escape(r.error ?? "")
+            f(config.cameraHz, 1), escape(r.error ?? ""),
+            r.presenceLogit.map { f(Double($0), 4) } ?? "",
+            f(r.memoryAttentionMS), f(r.memoryEncoderMS), "\(r.bankFrames)"
         ].joined(separator: ",")
     }
 
@@ -366,7 +373,7 @@ final class TelemetryLog: @unchecked Sendable {
             f(s.decoder.p50), f(s.decoder.p90), f(s.decoder.p99),
             f(s.total.p50), f(s.total.p90), f(s.total.p99),
             f(s.preprocessP50), f(s.maskBoxP50),
-            f(s.meanIoU, 4), f(s.realizedHz), f(s.realizedStride, 3), f(s.fpsP50),
+            config.encoderModel == "FrameBank-FP32" ? "" : f(s.meanIoU, 4), f(s.realizedHz), f(s.realizedStride, 3), f(s.fpsP50),
             f(s.loadMS), f(s.firstPredictMS), f(s.driftPercent, 2),
             f(s.contentionRatio, 3), f(s.encoderFastestMS),
             s.thermalAtStart, s.thermalAtEnd, f(s.meanCPUPercent, 1),

@@ -1,0 +1,27 @@
+{
+  "status": "Not promoted: masks not exactly equal",
+  "comparison": "GPU memory encoders vs current CPU memory encoders; same encoder/attention GPU configuration",
+  "differing_pixels_per_frame": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    1,
+    3,
+    1,
+    0,
+    3
+  ],
+  "min_mask_iou_vs_current": 0.9999512393336042,
+  "interpretation": "Tiny differences at mask boundaries; not evidence of visible degradation, but does not satisfy the current exact-mask criterion",
+  "live_changed": false
+}

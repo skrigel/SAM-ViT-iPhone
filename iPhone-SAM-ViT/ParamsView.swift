@@ -15,12 +15,22 @@ struct ParamsView: View {
         NavigationStack {
             Form {
                 Section {
+                    Picker("Tracker", selection: $model.trackingMode) {
+                        ForEach(TrackingMode.allCases, id: \.self) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                } footer: {
+                    Text("Changing tracker clears the selected object. Frame bank tracks every processed frame with motion and re-identification disabled. GPU test enables GPU execution for the image encoder and memory attention; verification uses CPU only.")
+                }
+                Section {
                     Picker("Stride", selection: $model.strideSpec) {
                         ForEach(StrideSpec.allCases, id: \.self) { spec in
                             Text(spec.label).tag(spec)
                         }
                     }
                     .pickerStyle(.segmented)
+                    .disabled(model.trackingMode.isFrameBank)
 
                     Picker("Camera", selection: $model.cameraHz) {
                         ForEach([15.0, 30.0, 60.0], id: \.self) { hz in
@@ -46,8 +56,9 @@ struct ParamsView: View {
                 } footer: {
                     Text(signalFooter)
                 }
+                .disabled(model.trackingMode.isFrameBank)
 
-                if model.motionSource != .none {
+                if model.trackingMode == .baseline && model.motionSource != .none {
                     Section("Motion tuning") {
                         slider("Gain", value: $draft.gain, range: 0.1...5, format: "%.2f")
                         slider("Smoothing", value: $draft.smoothing, range: 0...0.95, format: "%.2f")

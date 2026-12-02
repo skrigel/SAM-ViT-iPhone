@@ -1,0 +1,97 @@
+{
+  "reference": "Sophia framebank model; single-object box prompt; bundled 18-frame racecar clip",
+  "precision": "float32",
+  "compute_units": "CPU_ONLY",
+  "component_fixture_checks": 31,
+  "component_max_abs_errors": {
+    "ImageFeatures": 0.00013896822929382324,
+    "BoxDecoder": 0.0001544952392578125,
+    "TrackDecoder": 0.000171661376953125,
+    "PromptMemoryEncoder": 0.00028204917907714844,
+    "MemoryEncoder": 0.0004165470600128174,
+    "MemoryAttention": 1.7404556274414062e-05
+  },
+  "attention_token_lengths": [
+    516,
+    1032,
+    3612,
+    3616,
+    3620,
+    3648
+  ],
+  "sequence_frames": 18,
+  "minimum_mask_iou": 0.9999313870115613,
+  "mean_mask_iou": 0.9999836323846423,
+  "minimum_pixel_agreement": 0.9999934895833333,
+  "changed_prompt_cases": [
+    "other_car",
+    "sky"
+  ],
+  "max_changed_prompt_abs_error": 0.00018310546875,
+  "limits": [
+    "one video, not a benchmark",
+    "no iPhone/Swift validation",
+    "optional CUDA hole filling unavailable in both paths",
+    "reference rounds cached spatial memory to bfloat16; int8 mode disabled"
+  ],
+  "reference_manifest": {
+    "torch": "2.7.0",
+    "device": "cpu",
+    "box": "380,355,890,665",
+    "frames": 18,
+    "foreground_pixels": [
+      94433,
+      93288,
+      90874,
+      87445,
+      84495,
+      81839,
+      81585,
+      78331,
+      77409,
+      75074,
+      73292,
+      70691,
+      66668,
+      65015,
+      65603,
+      64055,
+      62733,
+      61521
+    ],
+    "memory_int8": false,
+    "calls": {
+      "image": 18,
+      "attention": 17,
+      "decoder": 18,
+      "memory": 18
+    },
+    "edgetam_commit": "7711e012a30a2402c4eaab637bdb00a521302c91",
+    "efficientvit_commit": "de7d7733cc0329f391b33f1f459271562ec27bd5",
+    "adapters_sha256": "832d10fb35f8f03c4b6b82c1757bcaa3ca0836ad97c4ab16e03bd37fe9cf8d05",
+    "frame_sha256": {
+      "00000.jpg": "c5ac780dfc8fa508b387d9a6872ea059d63bf7fe08da0265d28d89e5f9c9b53c",
+      "00001.jpg": "d108c3164314767ff44ae513cae729665a7740d57d50bfaef6a8dd47b8543402",
+      "00002.jpg": "a8452780459c699b4b551c8ff4e2e9609802be6c015e54e2d45906b029e5ce78",
+      "00003.jpg": "c76299dfd30e6a11127cdd3ef19928447a1fc0258d20bf0d9827ef33f2314ae6",
+      "00004.jpg": "2cdfc89035f84104c2bfad68440082d86e29ca40bbce9ae9e7e16da2052bdac1",
+      "00005.jpg": "fd785a02004cb4037f80a984b6591d9f15a7dfb9251d127b70875f79e651a8f7",
+      "00006.jpg": "7238d11a25cb7ffc07a323e3c4158948274aa04f2ef525504b7538cc6c866a04",
+      "00007.jpg": "f6efe767e497603181a6aea56256f6e95c3d18fb8885d5491bf161cf3ab34ad3",
+      "00008.jpg": "6342fcd57fe5e352a56affc0926feda0174c6fa343a2ffb65a5c445a43e075d6",
+      "00009.jpg": "f5f5205aaf575b19eb51c32f348ceb17092130e9eb724cfa48d2db273280af1b",
+      "00010.jpg": "a9ddc7cd53dc6f77870da7d4167207cb849115e14566b5c87080655efcb0ad31",
+      "00011.jpg": "034d41107ffca7554c0fbbe0bb3dc8e2d7dfaea00d908fc7a8c26b28ffd96597",
+      "00012.jpg": "7f9da0c3edafca5fde72d414fa4df6467d42d87398bc5a393e97709176cade27",
+      "00013.jpg": "dcfeda8ce25d7412c24cf93ce7f6942afc317e3f3e1cc44cfa93826dad56ef9a",
+      "00014.jpg": "345db16f94e6986b3c95887b9da9b072aa2368c8a472672369c515bb368de45d",
+      "00015.jpg": "28f11ae9ead62108061f5e0563c1ea27c1fc9fe4ff9fb3cb86166539be193726",
+      "00016.jpg": "4c7953f256cd19a718cac9a86750d8490cb9d1c51a4762d200590928afa97ae3",
+      "00017.jpg": "ffcba49b02426f1727be0f6ec1522f56fda8e1fa7bb3dd5002143c79796b9d6f"
+    },
+    "checkpoint_sha256": {
+      "edgetam": "ed2d4850b8792c239689b043c47046ec239b6e808a3d9b6ae676c803fd8780df",
+      "efficientvit_l0": "c4f994b01a16d48bcf2fbbb089448cfbf58fae5811edfa8113c953b8b8cc64b8"
+    }
+  }
+}
