@@ -36,6 +36,9 @@ enum Signposts {
     static let encodeName: StaticString = "encode"
     static let decodeName: StaticString = "decode"
     static let motionName: StaticString = "motion"
+    /// Frame-bank mode only (FrameBankTracker): the two stages the memory adds.
+    static let memoryAttentionName: StaticString = "memory_attention"
+    static let memoryEncodeName: StaticString = "memory_encode"
 
     /// Marks a thermal transition in Points of Interest.
     ///

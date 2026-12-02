@@ -184,6 +184,33 @@ final class RunModel {
     /// Scene label for the CSV. The one variable the app can't measure, so it has to be typed.
     var scene = ""
 
+    /// Frame-bank tracking (FrameBankTracker): EfficientViT-SAM-L0 + adapters + EdgeTAM memory. Models load the
+    /// first time it is switched on. Replaces box feedback, motion prediction, re-ID and stride while on.
+    var useFrameBank = false {
+        didSet { Task { await applyFrameBank() } }
+    }
+    private(set) var frameBankStatus = "off"
+    private var frameBank: FrameBankTracker?
+
+    private func applyFrameBank() async {
+        guard let worker else { return }
+        if useFrameBank && frameBank == nil {
+            frameBankStatus = "loading…"
+            do {
+                let tracker = FrameBankTracker()
+                try await tracker.load()
+                frameBank = tracker
+            } catch {
+                frameBankStatus = "failed"
+                errorText = error.localizedDescription
+                return
+            }
+        }
+        worker.setFrameBank(frameBank, enabled: useFrameBank)
+        frameBankStatus = useFrameBank ? String(format: "on (loaded in %.0f ms)", frameBank?.loadMS ?? 0) : "off"
+        if isRecording { restartRecording() }
+    }
+
     private func reconfigure(replaceDetector: Bool = false) {
         worker?.configure(stride: strideSpec, cameraHz: cameraHz,
                           motion: replaceDetector ? motionSource : nil,
@@ -207,8 +234,8 @@ final class RunModel {
     private var lastFrameTime: CFTimeInterval = 0
 
     var config: RunConfig {
-        RunConfig(encoderModel: modelName,
-                  encoderUnits: "cpuAndGPU", decoderUnits: "all",
+        RunConfig(encoderModel: useFrameBank ? "FrameBank-L0+adapters+EdgeTAMmemory" : modelName,
+                  encoderUnits: "cpuAndGPU", decoderUnits: useFrameBank ? "cpuAndGPU" : "all",
                   stride: strideSpec, motionSource: motionSource,
                   motionParams: motionParams, cameraHz: cameraHz, scene: scene)
     }

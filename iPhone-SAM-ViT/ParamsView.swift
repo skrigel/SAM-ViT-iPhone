@@ -15,6 +15,15 @@ struct ParamsView: View {
         NavigationStack {
             Form {
                 Section {
+                    Toggle("Frame-bank memory", isOn: $model.useFrameBank)
+                    LabeledContent("Status", value: model.frameBankStatus)
+                } header: {
+                    Text("Tracker")
+                } footer: {
+                    Text("EfficientViT-SAM-L0 + adapters + EdgeTAM memory attention and SAM 2 decoder. Encodes every frame; the drawn box starts the track. Stride, motion and re-ID below are ignored while on.")
+                }
+
+                Section {
                     Picker("Stride", selection: $model.strideSpec) {
                         ForEach(StrideSpec.allCases, id: \.self) { spec in
                             Text(spec.label).tag(spec)
