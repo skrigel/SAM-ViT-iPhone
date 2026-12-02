@@ -32,7 +32,7 @@ Model/export size, app bundle size, and runtime memory are different quantities.
 
 ## Models and building
 
-Generated models and replay binaries are intentionally excluded from Git. One FP32 encoder weight file exceeds GitHub's normal 100 MB file limit. A separately prepared archive, `framebank-ios-models-fp32.zip`, contains only the validated model export, its checksum manifest, and replay fixtures; it is not a source snapshot. Obtain it from Rachel, extract it at the repository root, then run:
+Generated models and replay binaries are intentionally excluded from Git. One FP32 encoder weight file exceeds GitHub's normal 100 MB file limit. A separately prepared archive, `framebank-ios-models-fp32.zip`, contains only the validated model export, its checksum manifest, and replay fixtures; it is not a source snapshot. Download it from the [model archive prerelease](https://github.com/skrigel/SAM-ViT-iPhone/releases/tag/framebank-ios-2026-12-02), extract it at the repository root, then run:
 
 ```sh
 python3 video_framebank/bundle_swift_models.py --replay

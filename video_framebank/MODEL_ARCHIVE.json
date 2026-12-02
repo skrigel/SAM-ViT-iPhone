@@ -3,6 +3,7 @@
   "size_bytes": 211420633,
   "sha256": "712b58c7dc2a5d90e54aede5c1b0aec4ba25ea2e83ef36b93d4f4547b0921778",
   "contains": "Validated six FP32 packages, constants, validation/manifest files, 18 raw replay frames; no source code",
-  "distribution": "Prepared locally; not uploaded by this handoff",
-  "extract_at": "repository root"
+  "distribution": "Uploaded to the separate GitHub prerelease with user approval",
+  "extract_at": "repository root",
+  "url": "https://github.com/skrigel/SAM-ViT-iPhone/releases/download/framebank-ios-2026-12-02/framebank-ios-models-fp32.zip"
 }
