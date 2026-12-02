@@ -34,9 +34,8 @@ against PyTorch, the same problem as the app's L0 encoder.
    ground truth by 0.91–0.98 on 10 single-object videos (blackswan, breakdance, camel, cows, dance-twirl, dog,
    drift-straight, goat, libby, parkour), also at 1920x1080, in portrait and with every 3rd frame dropped.
    **Both car videos fail** (car-roundabout 0.01, car-shadow 0.02); see open issues.
-4. **Pending: full DAVIS score of the Core ML pipeline.** The Python mirror will run on all of DAVIS 2017 val (box start);
-   the PyTorch reference for that protocol is 70.4 J&F. On dogs-jump it tracks all 3 dogs, with mean IoU 0.87–0.95 against
-   EdgeTAM's masks.
+4. **Full DAVIS 2017 val score of the Core ML pipeline, run in Swift: 70.0 J&F** (61 objects, box start), against
+   70.4 for the PyTorch reference on the same protocol. So the app's port is faithful. See "DAVIS results" below.
 
 ## Fixed: NaN masks from an uncleared memory bank (Dec 2)
 
@@ -59,14 +58,47 @@ On an M1 Pro the fresh allocation happened to be zero, so the earlier checks pas
 `vision_feats` are wrong on the CPU (cosine 0.76–0.92) and right on the GPU (0.997), so the cars tracking there was
 luck. `FBEncoder` stays on the GPU.
 
+## DAVIS results: frame bank vs the app's current tracker
+
+`framebank_check/eval_framebank_davis.py` runs `FrameBankTracker.swift` with the app's Core ML models on all of DAVIS
+2017 val and scores it with `video_eval/eval_davis.py`'s own J and F code, so the two trackers compare directly. The
+real-time rows play DAVIS at 24 fps (a new frame every 42 ms): a frame that arrives while the phone is still busy is
+dropped, and each frame is scored against the mask on screen at that moment. The current tracker's numbers are from
+`video_eval/EXPERIMENTS.md` (sections 7 and 9; encoder time plus 5 ms decoder).
+
+| Time per processed frame | Current tracker (motion + re-ID) | Frame bank |
+|---|---|---|
+| no limit (offline) | 58.9 | **70.0** |
+| 10–25 ms | 52.9 | |
+| 50 ms | 37.4 | **47.8** |
+| 100 ms | 30.4 | **39.9** |
+| 150 ms | | 34.2 |
+
+- **At the same speed the frame bank is 10 points better.** Offline it is +11.1, and lost frames drop from 40% to 27%.
+- **But it is much slower.** On an M2 Mac it takes 154 ms per frame (encoder 74, memory attention 62, memory encoder
+  11, decoder 6), against 31 ms for the current pipeline (M1 Pro). That puts it at about 34 J&F in real time, below the
+  current tracker's ~53 if the phone keeps encode + decode under the 42 ms frame interval.
+- **For the frame bank to win in real time it needs to get under ~50 ms per frame**: memory attention and the
+  encoder are where the time goes.
+- Worst objects offline: car-roundabout 1.3, car-shadow 2.6, motocross-jump/1 6.4, dogs-jump/2 7.1,
+  scooter-black 8.3.
+
+Reproduce (about 45 min offline on an M2, less in real time since frames are skipped):
+
+```sh
+PY=../efficientvit/.venv/bin/python
+$PY framebank_check/eval_framebank_davis.py --tag offline
+for c in 50 100 150; do $PY framebank_check/eval_framebank_davis.py --tag rt24_${c}ms --fps 24 --cost_ms $c; done
+```
+
 ## Open issues
 
 1. **Cars are lost immediately.** car-roundabout and car-shadow: the start frame and the first tracked frame are
    fine, then from the second tracked frame (when the first recent frame enters the bank) the object score goes
    negative and stays negative, so the mask is empty. It happens with every model on the GPU and with memory
-   attention or the decoders on the CPU, so it is not one model's precision. Worth checking in `sim_app_davis.py`
-   and PyTorch on car-roundabout: if PyTorch also loses it, it's the model; if not, something in the Swift bank
-   differs.
+   attention or the decoders on the CPU, so it is not one model's precision. Since the Swift pipeline matches the
+   PyTorch total (70.0 vs 70.4), PyTorch probably loses the cars too, which would make this the model rather than
+   the port. Worth confirming on car-roundabout in `sim_app_davis.py` / PyTorch.
 2. **Speed on the iPhone 17 Pro** (Debug build, one run): encoder ~60 ms, memory attention + decoder + memory
    encoder ~85 ms, so 4–5 frames per second. Measure again in a Release build: Debug turns off Swift optimization,
    which is why "maskbox" (`floats()` plus rendering) took ~65 ms.
