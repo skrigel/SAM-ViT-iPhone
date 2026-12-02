@@ -142,6 +142,10 @@ final class RunModel {
     private(set) var isRunning = false
     private(set) var hasPrompt = false
     private(set) var modelName = "—"
+
+    /// The encoder the live pipeline runs (not the frame bank, which has its own). One of
+    /// `EncoderCheck.variants`; "Stock, GPU" was the app's encoder before Dec 2.
+    static let liveEncoder = EncoderCheck.variants.first { $0.label == "ANE-safe, Neural Engine" }!
     private(set) var mask: CGImage?
     private(set) var frameSize: CGSize?
     private(set) var encodeMS: Double = 0
@@ -235,7 +239,7 @@ final class RunModel {
 
     var config: RunConfig {
         RunConfig(encoderModel: useFrameBank ? "FrameBank-L0+adapters+EdgeTAMmemory" : modelName,
-                  encoderUnits: "cpuAndGPU", decoderUnits: "cpuAndGPU",
+                  encoderUnits: useFrameBank ? "cpuAndGPU" : Self.liveEncoder.unitsName, decoderUnits: "cpuAndGPU",
                   stride: strideSpec, motionSource: motionSource,
                   motionParams: motionParams, cameraHz: cameraHz, scene: scene)
     }
@@ -326,10 +330,16 @@ final class RunModel {
 
         do {
             let segmenter = Segmenter()
+            // Encoder: Em's ANE-safe export (ExpForm GELU + LiteMLA K-scale fix) on the Neural Engine. On the
+            // iPhone 17 Pro the stock SAMImageEncoder is numerically off in FP16: its masks agree with PyTorch
+            // FP32 only 71% on the GPU (63.5 mIoU) and 16% on the Neural Engine (14 mIoU), against 99% (74.6) for
+            // this one, which also takes ~29% less energy per pass than the stock GPU encoder (Params -> Encoder
+            // accuracy check / Energy benchmark; encoder_check/). Change `liveEncoder` to compare.
             // Decoder on the GPU: with .all it can land on the Neural Engine, whose fp16 masks come out
             // speckled and leak onto the background (video_eval/EXPERIMENTS.md, section 0).
-            // Pass encoderURL: to try an encoder variant from Documents.
-            try await segmenter.load(decoderUnits: .cpuAndGPU)
+            let encoderURL = Bundle.main.url(forResource: Self.liveEncoder.model, withExtension: "mlmodelc")
+            try await segmenter.load(encoderUnits: Self.liveEncoder.units, decoderUnits: .cpuAndGPU,
+                                     encoderURL: encoderURL)
             modelName = segmenter.encoderName
             self.segmenter = segmenter
 

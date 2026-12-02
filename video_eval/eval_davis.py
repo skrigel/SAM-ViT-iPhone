@@ -369,6 +369,76 @@ REID_LOST_AFTER = 3      # failed frames in a row before searching the whole ima
 REID_EMA = 0.1           # how fast the remembered appearance adapts to accepted masks
 
 
+# ------------------------------------------------------------------------------------- adaptive stride
+# Port of iPhone-SAM-ViT/StridePolicy.swift (EncodeClock, StrideController) and MotionDetector.swift
+# (BoxMotionDetector). Stride "a1-4" = StrideSpec.adaptive(fastest: 1, slowest: 4): the target encode rate roams
+# between camera/4 and camera/1 Hz. Time is frame index / --camera_hz (DAVIS is 24 fps).
+
+def parse_stride(s):
+    """'4' -> 4 (fixed, every 4th frame); 'a1-4' -> (1, 4) (adaptive between stride 1 and stride 4)."""
+    if s.startswith("a"):
+        fast, slow = (int(x) for x in s[1:].split("-"))
+        return (fast, slow)
+    return int(s)
+
+
+def stride_label(stride):
+    return f"a{stride[0]}-{stride[1]}" if isinstance(stride, tuple) else str(stride)
+
+
+class EncodeClock:
+    """EncodeClock: deadline-based, so the target rate can be any real number, not just 1/N."""
+
+    def __init__(self, camera_hz, target_hz):
+        self.camera_hz, self.target_hz, self.scheduled = camera_hz, target_hz, 0.0
+
+    def should_encode(self, now, force):
+        period = 1 / max(self.target_hz, 0.1)
+        if force:
+            self.scheduled = now + period
+            return True
+        if now < self.scheduled - 0.4 / max(self.camera_hz, 1):   # jitter tolerance
+            return False
+        self.scheduled += period                                   # stay phase-locked to the grid
+        if self.scheduled <= now:                                  # resync after a stall
+            self.scheduled = now + period
+        return True
+
+
+def stride_controller(hz, lo, hi, iou, motion, plausible, iou_floor=0.6, motion_floor=0.03,
+                      speed_up=1.35, slow_down=0.97):
+    """StrideController.next: lost -> fastest; low IoU or fast motion -> x1.35; otherwise x0.97."""
+    if lo >= hi:
+        return lo
+    if not plausible:
+        proposed = hi
+    elif (iou is not None and iou < iou_floor) or (motion is not None and motion > motion_floor):
+        proposed = hz * speed_up
+    elif iou is None and motion is None:
+        proposed = hz
+    else:
+        proposed = hz * slow_down
+    return min(max(proposed, lo), hi)
+
+
+class BoxMotion:
+    """BoxMotionDetector: box-centre displacement per frame / box diagonal, low-passed (smoothing 0.5, gain 1)."""
+
+    def __init__(self, smoothing=0.5, gain=1.0):
+        self.smoothing, self.gain, self.last, self.value = smoothing, gain, None, None
+
+    def observe(self, box):
+        empty = box is None or box[2] <= 0 or box[3] <= 0
+        if not empty and self.last is not None:
+            dx, dy = center(box) - center(self.last)
+            diag = float(np.hypot(self.last[2], self.last[3]))
+            if diag > 0:
+                raw = float(np.hypot(dx, dy)) / diag * self.gain
+                f = min(max(self.smoothing, 0), 0.99)
+                self.value = raw if self.value is None else self.value * f + raw * (1 - f)
+        self.last = None if empty else box
+
+
 def fingerprint(emb, logits):
     """Mean embedding vector (unit length) over the cells the mask covers, or None if it covers none."""
     n = emb.shape[-1]
@@ -396,7 +466,8 @@ def search_box(emb, ref, size, frame_w, frame_h, prompt_scale):
 # ----------------------------------------------------------------------------------------------- run
 
 def track_object(frames_rgb, gts, voids, obj, cfg, pipe, emb_cache, args, cam=None):
-    """Run one config on one object. Returns per-frame (J, F) lists over all frames (frame 0 = given)."""
+    """Run one config on one object. Returns per-frame (J, F) lists over all frames (frame 0 = given) and the
+    number of encoder runs."""
     h, w = gts[0].shape
     first = gts[0] == obj
     tracker = Tracker(cfg["tracker"], mask_box(first), w, h, box_margin=cfg["margin"],
@@ -409,6 +480,12 @@ def track_object(frames_rgb, gts, voids, obj, cfg, pipe, emb_cache, args, cam=No
     reid = "reid" in tracker.on
     ref, fails = None, 0                      # remembered appearance; failed frames in a row
     stride = cfg["stride"]
+    adaptive = isinstance(stride, tuple)
+    if adaptive:                              # FrameWorker: controller + clock + box motion
+        cam_hz = args.camera_hz
+        lo, hi = cam_hz / max(stride), cam_hz / min(stride)
+        clock, motion_src = EncodeClock(cam_hz, cam_hz / stride[0]), BoxMotion()
+    encodes = 0
     realtime = args.fps > 0
     period = 1.0 / args.fps if realtime else 0.0
 
@@ -423,7 +500,14 @@ def track_object(frames_rgb, gts, voids, obj, cfg, pipe, emb_cache, args, cam=No
                 shown = pending.pop(0)[1]
         process = (not realtime) or t >= busy_until
         if process:
-            encode = emb is None or tracker.force_encode or since_encode + 1 >= stride
+            if adaptive:
+                now = i / args.camera_hz
+                # Before the gate: last frame's box motion (a reactive source) may raise the rate.
+                clock.target_hz = stride_controller(clock.target_hz, lo, hi, None, motion_src.value, True)
+                encode = clock.should_encode(now, force=emb is None or tracker.force_encode)
+            else:
+                encode = emb is None or tracker.force_encode or since_encode + 1 >= stride
+            encodes += encode
             if encode:
                 if i not in emb_cache:
                     emb_cache[i] = pipe.encode(frames_rgb[i])
@@ -463,6 +547,9 @@ def track_object(frames_rgb, gts, voids, obj, cfg, pipe, emb_cache, args, cam=No
                             tracker.last_c, tracker.last_t = center(cand), image_t   # motion starts afresh
                             f, app_ok = f2, True
             ok = tracker.update(box, float(ious[idx]), encode or embshift, image_t, sent, app_ok)
+            if adaptive:                    # after decode: box motion and the predicted IoU feed the controller
+                motion_src.observe(box)
+                clock.target_hz = stride_controller(clock.target_hz, lo, hi, float(ious[idx]), None, ok)
             if reid:
                 fails = 0 if ok else fails + 1
                 if ok and f is not None:
@@ -482,7 +569,7 @@ def track_object(frames_rgb, gts, voids, obj, cfg, pipe, emb_cache, args, cam=No
         gt = gts[i] == obj
         js.append(j_score(disp, gt, voids[i]))
         fs.append(f_score(disp, gt, voids[i]))
-    return js, fs
+    return js, fs, encodes
 
 
 def main():
@@ -492,12 +579,15 @@ def main():
     ap.add_argument("--split", default="val")
     ap.add_argument("--videos", default="", help="comma-separated subset (default: whole split)")
     ap.add_argument("--max_frames", type=int, default=0, help="truncate each video (quick tests)")
-    ap.add_argument("--encoder", default=os.path.join(APP_MODELS, "SAMImageEncoder.mlpackage"))
+    # Default: the app's live encoder since Dec 2, Em's ANE-safe export on the Neural Engine (the stock
+    # SAMImageEncoder is numerically off in FP16 on the iPhone: 63.5 mIoU on its GPU, 14 on its ANE; encoder_check/).
+    ap.add_argument("--encoder", default=os.path.join(APP_MODELS, "SAMImageEncoderANE.mlpackage"))
     ap.add_argument("--decoder", default=os.path.join(APP_MODELS, "SAMPromptDecoderFixed.mlpackage"))
-    ap.add_argument("--encoder_unit", default="gpu", choices=UNITS)
+    ap.add_argument("--encoder_unit", default="ane", choices=UNITS)
     ap.add_argument("--decoder_unit", default="gpu", choices=UNITS)
     ap.add_argument("--trackers", default="old,guarded")
-    ap.add_argument("--strides", default="1,2,4")
+    ap.add_argument("--strides", default="1,2,4", help="fixed N = every Nth frame; aF-S = adaptive (app), e.g. a1-4")
+    ap.add_argument("--camera_hz", type=float, default=24, help="adaptive stride: frame rate the clock runs on")
     ap.add_argument("--margins", default="0.02", help="box growth per update, e.g. 0.02,0.05,0.1 (app: 0.02)")
     ap.add_argument("--v_smooths", default="0.5", help="motion: weight of the newest velocity sample")
     ap.add_argument("--v_decays", default="0.7", help="motion: velocity multiplier after a failed update")
@@ -514,7 +604,7 @@ def main():
     else:
         with open(os.path.join(args.davis, "ImageSets", "2017", args.split + ".txt")) as fh:
             videos = [v.strip() for v in fh if v.strip()]
-    configs = [dict(tracker=t, stride=int(s), select=sel, margin=float(m), v_smooth=float(vs), v_decay=float(vd))
+    configs = [dict(tracker=t, stride=parse_stride(s), select=sel, margin=float(m), v_smooth=float(vs), v_decay=float(vd))
                for t in args.trackers.split(",") for s in args.strides.split(",") for sel in args.select.split(",")
                for m in args.margins.split(",") for vs in args.v_smooths.split(",") for vd in args.v_decays.split(",")]
     taus = [float(t) for t in args.reid_taus.split(",")]
@@ -522,7 +612,7 @@ def main():
                for t in (taus if "reid" in parse_tracker(c["tracker"]) else taus[:1])]
 
     def cfg_name(c):
-        n = f"{c['tracker']}/s{c['stride']}/{c['select']}/m{c['margin']:g}"
+        n = f"{c['tracker']}/s{stride_label(c['stride'])}/{c['select']}/m{c['margin']:g}"
         if (c["v_smooth"], c["v_decay"]) != (0.5, 0.7):
             n += f"/vs{c['v_smooth']:g}/vd{c['v_decay']:g}"
         if "reid" in parse_tracker(c["tracker"]):
@@ -549,12 +639,12 @@ def main():
         cam = camera_offsets(frames) if need_cam else None
         for obj in objects:
             for cfg in configs:
-                js, fs = track_object(frames, anns, voids, obj, cfg, pipe, emb_cache, args, cam)
+                js, fs, n_enc = track_object(frames, anns, voids, obj, cfg, pipe, emb_cache, args, cam)
                 core = slice(1, len(js) - 1) if len(js) > 2 else slice(1, len(js))   # DAVIS: drop first + last
                 J, F = float(np.mean(js[core])), float(np.mean(fs[core]))
                 fail = float(np.mean(np.array(js[core]) < 0.5))
                 rows.append(dict(config=names[id(cfg)], video=video, object=obj, frames=len(js),
-                                 J=J, F=F, JF=(J + F) / 2, fail=fail))
+                                 J=J, F=F, JF=(J + F) / 2, fail=fail, encodes=n_enc))
                 per_frame[f"{names[id(cfg)]}|{video}|{obj}"] = [round(j, 4) for j in js]
         print(f"[{vi + 1}/{len(videos)}] {video}: {len(objects)} objects, {len(fnames)} frames "
               f"({time.time() - t0:.0f}s)", flush=True)
@@ -564,16 +654,20 @@ def main():
         r = [x for x in rows if x["config"] == names[id(cfg)]]
         summary.append(dict(config=names[id(cfg)], objects=len(r),
                             JF=100 * np.mean([x["JF"] for x in r]), J=100 * np.mean([x["J"] for x in r]),
-                            F=100 * np.mean([x["F"] for x in r]), fail=100 * np.mean([x["fail"] for x in r])))
+                            F=100 * np.mean([x["F"] for x in r]), fail=100 * np.mean([x["fail"] for x in r]),
+                            # camera frames per encoder run, over all objects (the app's realizedStride)
+                            realized_stride=sum(x["frames"] for x in r) / max(1, sum(x["encodes"] for x in r))))
 
     md = [f"# DAVIS 2017 {args.split}: {args.tag}", "",
           f"encoder `{os.path.basename(args.encoder)}` on {args.encoder_unit}, "
           f"decoder `{os.path.basename(args.decoder)}` on {args.decoder_unit}, {len(videos)} videos"
           + (f", max {args.max_frames} frames" if args.max_frames else "")
           + (f", real-time sim {args.fps} fps / enc {args.enc_ms} ms / dec {args.dec_ms} ms" if args.fps else ""),
-          "", "| config (tracker/stride/mask/margin) | J&F | J | F | frames lost (IoU<0.5) |", "|---|---|---|---|---|"]
+          "", "| config (tracker/stride/mask/margin) | J&F | J | F | frames lost (IoU<0.5) | realized stride |",
+          "|---|---|---|---|---|---|"]
     for s in summary:
-        md.append(f"| {s['config']} | {s['JF']:.1f} | {s['J']:.1f} | {s['F']:.1f} | {s['fail']:.1f}% |")
+        md.append(f"| {s['config']} | {s['JF']:.1f} | {s['J']:.1f} | {s['F']:.1f} | {s['fail']:.1f}% "
+                  f"| {s['realized_stride']:.2f} |")
     md += ["", f"Mac timing (informational): encode p50 {np.median(pipe.encode_ms):.1f} ms, "
                f"decode p50 {np.median(pipe.decode_ms):.1f} ms"]
     text = "\n".join(md)

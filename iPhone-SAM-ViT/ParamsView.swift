@@ -85,6 +85,9 @@ struct ParamsView: View {
                     Text("Written to the run's CSV header. The one variable the app can't measure.")
                 }
 
+                EncoderCheckSection(cameraRunning: model.isRunning)
+                EnergyBenchmarkSection(cameraRunning: model.isRunning)
+
                 if model.isRecording {
                     Section {
                         Label("Recording — changing a parameter starts a new run",
