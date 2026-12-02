@@ -168,6 +168,28 @@ directly, so it might do better, but there's no evidence for it here.
 - **Never run the stock encoder on the Neural Engine** (`.all` or `.cpuAndNeuralEngine`).
 - The ReLU student isn't in the repo, so it wasn't tested.
 
+## 9. Real time: what happens when the phone is slow
+
+DAVIS played at its real 24 fps (a new frame every 42 ms). Frames that arrive while the phone is still busy are
+dropped, as the camera does, and every frame is scored against the mask on screen at that moment. Decoder fixed at
+5 ms; encoder time varied. Phone times still to be measured (`phone_timings.py`).
+
+| Encoder time per frame | Original tracker | **Motion + re-ID (app)** | Lost (app) |
+|---|---|---|---|
+| no time limit (offline, section 7) | 49.4 | **58.9** | 40% |
+| 10 ms (Emira's ReLU encoder on the Neural Engine, Mac) | 45.3 | **52.9** | 46% |
+| 25 ms (about the Mac GPU encoder) | 45.3 | **52.9** | 46% |
+| 50 ms | 33.0 | **37.4** | 67% |
+| 100 ms | 27.7 | **30.4** | 73% |
+
+- **There is a cliff at the camera's frame interval.** While encode + decode fits in 42 ms, nothing is dropped and
+  the only cost is that the mask on screen is one frame old (58.9 → 52.9). Past it, frames are dropped, the object
+  moves further between processed frames, and the box falls behind: 37.4 at 50 ms.
+- **Speed matters as much as any tracking trick.** Going from 50 ms to 25 ms is worth +15.5, more than motion
+  prediction and re-ID together.
+- Motion + re-ID helps at every speed (+2.7 to +7.6).
+- At 24 fps the frame bank (93 ms per frame on a Mac) would be well past the cliff, unless the phone is much faster.
+
 ## Status (in the app, uncommitted on `vary-encoding`)
 
 | Change | File | Default |
@@ -181,7 +203,8 @@ Both tracking features have switches at the top of `FrameWorker`, for comparing 
 ## Next
 
 1. **Test on the phone:** compare with and without motion prediction and re-identification by hand.
-2. **Measure on the iPhone:** encoder (GPU vs ANE-safe) and decoder times, then rerun with `--fps 24 --enc_ms … --dec_ms …`.
+2. **Measure on the iPhone:** record a run in the app, then `python3 video_eval/phone_timings.py --device "<iPhone>"`
+   prints the latencies and the real-time command (section 9).
 3. **Stride:** every-4th-frame encoding still costs 17 points. Worth trying the app's adaptive stride in the simulation.
 
 ## Reproduce
@@ -208,6 +231,8 @@ git archive origin/model-side/fp16-ane-and-coreai iPhone-SAM-ViT/Models/SAMImage
 $PY video_eval/eval_davis.py --tag enc_ane_safe --encoder video_eval/models/SAMImageEncoderANE.mlpackage \
     --encoder_unit ane --trackers old+motion --strides 1,4
 $PY video_eval/eval_davis.py --tag enc_stock_on_ane --encoder_unit ane --trackers old+motion --strides 1,4
+for e in 10 25 50 100; do $PY video_eval/eval_davis.py --tag realtime_enc$e --trackers old,old+motion+reid \
+    --reid_taus 0.8 --strides 1 --fps 24 --enc_ms $e --dec_ms 5; done
 ```
 
 Trackers: `old` = committed app, `guarded` = four guards. Toggle with `+name` / `-noname`
