@@ -16,11 +16,18 @@ struct ParamsView: View {
             Form {
                 Section {
                     Toggle("Frame-bank memory", isOn: $model.useFrameBank)
+                    Picker("Model", selection: $model.frameBankVariant) {
+                        Text("Full (2 layers)").tag(FrameBankTracker.Variant.full)
+                        Text("Sparse (1 layer, slim)").tag(FrameBankTracker.Variant.sparse)
+                        Text("Pooled (1 layer, slim)").tag(FrameBankTracker.Variant.pooled)
+                    }
+                    Toggle("Encoder on Neural Engine", isOn: $model.frameBankEncoderOnNE)
+                        .disabled(model.frameBankVariant == .full)
                     LabeledContent("Status", value: model.frameBankStatus)
                 } header: {
                     Text("Tracker")
                 } footer: {
-                    Text("EfficientViT-SAM-L0 + adapters + EdgeTAM memory attention and SAM 2 decoder. Encodes every frame; the drawn box starts the track. Stride, motion and re-ID below are ignored while on.")
+                    Text("EfficientViT-SAM-L0 + adapters + EdgeTAM memory attention and SAM 2 decoder. Encodes every frame; the drawn box starts the track. Stride, motion and re-ID below are ignored while on. Sparse and pooled are the compressed models; only they can run the encoder on the Neural Engine.")
                 }
 
                 Section {

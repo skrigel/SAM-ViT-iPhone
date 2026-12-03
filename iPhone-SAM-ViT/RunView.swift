@@ -189,6 +189,17 @@ final class RunModel {
     var useFrameBank = false {
         didSet { Task { await applyFrameBank() } }
     }
+    /// Which trained model set (FrameBankTracker.Variant) and whether its encoder runs on the Neural Engine.
+    /// Changing either reloads the models.
+    var frameBankVariant: FrameBankTracker.Variant = .sparse {
+        didSet { if oldValue != frameBankVariant { frameBank = nil; Task { await applyFrameBank() } } }
+    }
+    var frameBankEncoderOnNE = false {
+        didSet { if oldValue != frameBankEncoderOnNE { frameBank = nil; Task { await applyFrameBank() } } }
+    }
+    private var frameBankEncoderUnits: MLComputeUnits {
+        frameBankEncoderOnNE && frameBankVariant.encoderNeuralEngineSafe ? .cpuAndNeuralEngine : .cpuAndGPU
+    }
     private(set) var frameBankStatus = "off"
     private var frameBank: FrameBankTracker?
 
@@ -198,7 +209,7 @@ final class RunModel {
             frameBankStatus = "loading…"
             do {
                 let tracker = FrameBankTracker()
-                try await tracker.load()
+                try await tracker.load(encoderUnits: frameBankEncoderUnits, variant: frameBankVariant)
                 frameBank = tracker
             } catch {
                 frameBankStatus = "failed"
@@ -234,8 +245,8 @@ final class RunModel {
     private var lastFrameTime: CFTimeInterval = 0
 
     var config: RunConfig {
-        RunConfig(encoderModel: useFrameBank ? "FrameBank-L0+adapters+EdgeTAMmemory" : modelName,
-                  encoderUnits: "cpuAndGPU", decoderUnits: useFrameBank ? "cpuAndGPU" : "all",
+        RunConfig(encoderModel: useFrameBank ? "FrameBank-\(frameBankVariant.rawValue)" : modelName,
+                  encoderUnits: useFrameBank && frameBankEncoderUnits == .cpuAndNeuralEngine ? "cpuAndNeuralEngine" : "cpuAndGPU", decoderUnits: useFrameBank ? "cpuAndGPU" : "all",
                   stride: strideSpec, motionSource: motionSource,
                   motionParams: motionParams, cameraHz: cameraHz, scene: scene)
     }

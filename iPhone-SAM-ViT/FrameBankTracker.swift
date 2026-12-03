@@ -56,14 +56,32 @@ final class FrameBankTracker: @unchecked Sendable {
 
     var isTracking: Bool { cond != nil }
     private(set) var loadMS: Double = 0
+    private var encoderOnNeuralEngine = false
 
     // MARK: - Loading
 
-    /// Defaults from the Mac profile (sam_quant/video/coreml/PROFILING.md): everything on the GPU was fastest, and
-    /// both encoders produce wrong FP16 outputs on the Neural Engine, so they must not get `.all`.
+    /// Which trained model set to load (all share the same inputs/outputs; sam_quant/video RESULTS.md).
+    ///   full   L0 + adapters + 2-layer EdgeTAM memory attention (78.4 J&F, 88 ms/frame on an M1 Pro Mac)
+    ///   sparse slim adapters + 1 layer, 8x8-window + sink self-attention (75.9 J&F, ~51 ms), ANE-safe encoder
+    ///   pooled slim adapters + 1 layer on 2x2-pooled queries (73.9 J&F, ~44 ms), ANE-safe encoder
+    enum Variant: String, CaseIterable, Identifiable {
+        case full, sparse, pooled
+        var id: String { rawValue }
+        var prefix: String { ["full": "FB", "sparse": "FBSparse", "pooled": "FBPooled"][rawValue]! }
+        var constants: String { self == .full ? "FrameBankConstants" : "\(prefix)Constants" }
+        /// Only the sparse/pooled sets ship the ANE-safe encoder (Emira's GELU/LiteMLA/resize fixes).
+        var encoderNeuralEngineSafe: Bool { self != .full }
+    }
+
+    /// Defaults from the Mac profile (sam_quant/video/coreml/PROFILING.md): everything on the GPU was fastest.
+    /// The memory encoder gives wrong FP16 outputs on the Neural Engine, so it stays on the GPU. The image encoder
+    /// does too in its stock export; the ANE-safe export (Emira's GELU + LiteMLA + resize fixes,
+    /// sam_quant/video/coreml/ane_safe.py) is correct there, so `encoderUnits: .cpuAndNeuralEngine` is safe with it.
     /// `directory`: load .mlpackage files from there instead of the app bundle (for the Mac check tool).
     func load(encoderUnits: MLComputeUnits = .cpuAndGPU, memoryUnits: MLComputeUnits = .cpuAndGPU,
-              decoderUnits: MLComputeUnits = .cpuAndGPU, directory: URL? = nil) async throws {
+              decoderUnits: MLComputeUnits = .cpuAndGPU, memoryEncoderUnits: MLComputeUnits = .cpuAndGPU,
+              variant: Variant = .full, directory: URL? = nil) async throws {
+        let prefix = variant.prefix
         let start = CACurrentMediaTime()
         defer { loadMS = (CACurrentMediaTime() - start) * 1000 }
         func model(_ name: String, _ units: MLComputeUnits) async throws -> MLModel {
@@ -78,15 +96,17 @@ final class FrameBankTracker: @unchecked Sendable {
             config.computeUnits = units
             return try await MLModel.load(contentsOf: url, configuration: config)
         }
-        encoder = try await model("FBEncoder", encoderUnits)
-        promptDecoder = try await model("FBPromptDecoder", decoderUnits)
-        memoryAttention = try await model("FBMemAttention", memoryUnits)
-        decoder = try await model("FBDecoder", decoderUnits)
-        memoryEncoder = try await model("FBMemEncoder", encoderUnits)
+        encoder = try await model("\(prefix)Encoder", encoderUnits)
+        encoderOnNeuralEngine = encoderUnits == .cpuAndNeuralEngine || encoderUnits == .all
+        promptDecoder = try await model("\(prefix)PromptDecoder", decoderUnits)
+        memoryAttention = try await model("\(prefix)MemAttention", memoryUnits)
+        decoder = try await model("\(prefix)Decoder", decoderUnits)
+        memoryEncoder = try await model("\(prefix)MemEncoder", memoryEncoderUnits)
 
-        guard let url = directory?.appendingPathComponent("FrameBankConstants.json")
-                ?? Bundle.main.url(forResource: "FrameBankConstants", withExtension: "json") else {
-            throw FrameBankError.missingModel("FrameBankConstants.json")
+        let constantsName = variant.constants
+        guard let url = directory?.appendingPathComponent("\(constantsName).json")
+                ?? Bundle.main.url(forResource: constantsName, withExtension: "json") else {
+            throw FrameBankError.missingModel("\(constantsName).json")
         }
         let constants = try JSONDecoder().decode(Constants.self, from: Data(contentsOf: url))
         tpos = constants.maskmem_tpos_enc
@@ -183,7 +203,21 @@ final class FrameBankTracker: @unchecked Sendable {
         let feats = try Signposts.frames.withIntervalSignpost(Signposts.encodeName) {
             try encoder.prediction(from: provider(["image": MLFeatureValue(pixelBuffer: inputBuffer)]))
         }
-        return (feats, size, (mid - start) * 1000, (CACurrentMediaTime() - mid) * 1000)
+        guard encoderOnNeuralEngine else { return (feats, size, (mid - start) * 1000, (CACurrentMediaTime() - mid) * 1000) }
+        // Neural Engine outputs passed straight into the GPU models give garbage masks (checked on an M1 Pro with
+        // sam_quant/video/coreml/swiftcheck: mask IoU 0.015 vs 0.98 with this copy). A plain byte copy into a fresh
+        // array fixes it. GPU outputs must not be copied this way (that breaks them), hence the guard.
+        var own: [String: MLFeatureValue] = [:]
+        for k in ["vision_feats", "feat_s0", "feat_s1"] {
+            let a = feats.featureValue(for: k)!.multiArrayValue!
+            let out = try MLMultiArray(shape: a.shape, dataType: a.dataType)
+            let bytes = a.count * (a.dataType == .float16 ? 2 : 4)
+            a.withUnsafeBytes { src in
+                out.withUnsafeMutableBytes { dst, _ in dst.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<bytes])) }
+            }
+            own[k] = MLFeatureValue(multiArray: out)
+        }
+        return (try provider(own), size, (mid - start) * 1000, (CACurrentMediaTime() - mid) * 1000)
     }
 
     private func writeMemory(feats: MLFeatureProvider, decoded: MLFeatureProvider, binarize: Bool) throws

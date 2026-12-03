@@ -70,3 +70,41 @@ The iPhone numbers are what we need for the poster.
 
 `sam_quant/video/coreml/export_app_models.py` lives in Sophia's tree, not this repo. It needs the adapter weights from the
 `video/framebank` branch (`video_framebank/weights/stage_a_adapters.pt`) and EdgeTAM.
+
+## Compressed models (branch `video/attention-optimization`)
+
+**Params → Tracker → Model** picks one of three trained model sets. Each set is EfficientViT-SAM-L0 + memory.
+
+| Model | Memory attention | Adapters | DAVIS J&F, box start | Mac ms/frame (M1 Pro, GPU) |
+|---|---|---|---|---|
+| Full | 2 layers, softmax | original | 77.2 | 88 |
+| **Sparse** (default) | 1 layer, self-attention in 8×8 windows + attention sinks | slim | 76.5 | ~51 |
+| Pooled | 1 layer on 2×2-pooled queries | slim | 72.2 | ~44 |
+
+**Encoder on Neural Engine** (sparse and pooled only): their encoders include Emira's fixes (ExpForm GELU, K-scaled
+LiteMLA, linear-op resize), so they are correct on the Neural Engine. On the Mac their features match PyTorch at
+cosine 0.9994 on the Neural Engine, against 0.64 for the stock export. The rest stays on the GPU. On the M1 Pro the
+Neural Engine encoder is slower than the GPU (about 42 vs 27 ms); on the iPhone 17 Pro the app's own encoder was
+17.6 vs 15.7 ms at about 29% less energy, so the phone may differ.
+
+Checked on the Mac in the real Swift tracker (`sam_quant/video/coreml/swiftcheck`, DAVIS dogs-jump, mask IoU against
+the full PyTorch model):
+- sparse: 0.877 on the GPU, 0.877 with the encoder on the Neural Engine;
+- pooled: 0.842 and 0.841;
+- full: 0.881.
+
+**Two tracker fixes on this branch** (`FrameBankTracker.swift`):
+- the memory encoder now has its own compute units (`memoryEncoderUnits`, GPU). Before, it followed the image encoder,
+  and it is still wrong on the Neural Engine;
+- when the encoder runs on the Neural Engine, its outputs are byte-copied before going to the GPU models. Passing them
+  straight through gave garbage masks (IoU 0.015).
+
+### What would help most for the poster (iPhone 17 Pro)
+
+For each of Full, Sparse and Pooled with the GPU encoder, plus Sparse with the encoder on the Neural Engine: the same
+scene, 60–90 s, frame-bank memory on, Release build.
+- The HUD's frames/s and the `frames` signposts (`encode`, `memory_attention`, `decode`, `memory_encode`) via the
+  xctrace command above.
+- If possible, the Power Profiler energy per frame.
+
+The run-config CSV records the model (`FrameBank-sparse` etc.) and the encoder units.
