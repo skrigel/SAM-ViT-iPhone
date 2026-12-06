@@ -34,12 +34,29 @@ struct FrameResult: @unchecked Sendable {
     let realizedStride: Double
 
     // Motion telemetry.
-    let motionSource: MotionSource
+    let motionSource: String
     /// The detector's reading this frame, or 0 when it had none.
     let motion: Double
     /// What the detector itself cost. Vision registration is not free, and its cost lands
     /// inside the latency being managed — subtract it before comparing sources.
     let motionMS: Double
+    /// The reading split by source, so a fused run is attributable to object motion vs
+    /// camera rotation vs scene translation.
+    let motionDetail: MotionDetail
+
+    // Controller telemetry. Logged per frame so a realized stride can be attributed rather
+    // than just observed.
+    /// Blended [0, 1] demand the controller acted on, or 0 when it had no evidence at all.
+    let demand: Double
+    /// Fraction of the spec's fastest rate the thermal gate allowed, after the ratchet.
+    let thermalCeiling: Double
+    /// The thermal state the ceiling reflects, which lags the observed state on the way down.
+    let thermalApplied: String
+    /// Encode rate the latency budget allowed, in Hz. `.infinity` when the leg is off.
+    let budgetCeilingHz: Double
+    /// Fraction of the fastest rate the drop gate allowed, and the rate it saw.
+    let dropCeiling: Double
+    let dropRate: Double
 }
 
 /// Runs on the camera's frame queue, one frame at a time.
@@ -77,6 +94,9 @@ final class FrameWorker: @unchecked Sendable {
     var reidAdapt: Float = 0.1
 
     private let segmenter: Segmenter
+    /// Thermal / low-power state. Shared with `RunModel` so the controller and the CSV see
+    /// the same samples rather than two independently-polled views of the same 1 Hz signal.
+    private let monitor: DeviceMonitor
     /// Frame-bank mode (FrameBankTracker): memory replaces box feedback, motion prediction, re-ID and stride.
     /// Set from the main actor via `setFrameBank`; read on the frame queue under the lock.
     private var frameBank: FrameBankTracker?     // guarded by lock
@@ -102,11 +122,22 @@ final class FrameWorker: @unchecked Sendable {
     private var reference: [Float]?               // remembered appearance (unit vector)
     private var failures = 0                      // failed frames in a row
     private var clock = EncodeClock()
-    private let controller = StrideController()
     private var detector: MotionDetector = BoxMotionDetector(params: MotionParams())
+    private var thermalGate = ThermalGate()
+    private var budgetGate = BudgetGate()
+    private var dropGate = DropGate()
+    /// Previous frame's predicted IoU, fed into this frame's step. A predicted IoU is only
+    /// known after the decoder runs, so it can never inform the gate it came through.
+    private var lastIoU: Float?
+    /// When the controller last stepped, so the step is scaled by one frame of elapsed time.
+    private var lastStep: CFTimeInterval = 0
 
-    init(segmenter: Segmenter) {
+    /// Guarded by lock: swept from the main actor, read on the frame queue.
+    private var controller = StrideController()
+
+    init(segmenter: Segmenter, monitor: DeviceMonitor) {
         self.segmenter = segmenter
+        self.monitor = monitor
         detector.start()
     }
 
@@ -139,11 +170,13 @@ final class FrameWorker: @unchecked Sendable {
     /// The experiment knobs. Free to change — they take effect on the next frame.
     /// `motion: nil` leaves the current detector alone.
     func configure(stride: StrideSpec, cameraHz: Double,
-                   motion: MotionSource? = nil, motionParams: MotionParams = MotionParams()) {
+                   motion: MotionSignals? = nil, motionParams: MotionParams = MotionParams(),
+                   controller: StrideController = StrideController()) {
         let replacement = motion.map { $0.makeDetector(motionParams) }
         lock.withLock {
             self.spec = stride
             self.cameraHz = cameraHz
+            self.controller = controller
             self.forceNextEncode = true
             // Built here but started/stopped on the frame queue, so the old detector is never
             // torn down while `process` is mid-read of it.
@@ -154,10 +187,10 @@ final class FrameWorker: @unchecked Sendable {
     private func process(_ buffer: CVPixelBuffer) {
         let frameStart = CACurrentMediaTime()
         let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
-        let (current, drops, spec, cameraHz, forced) = lock.withLock {
+        let (current, drops, spec, cameraHz, policy, forced) = lock.withLock {
             let f = forceNextEncode
             forceNextEncode = false
-            return (prompt, dropped, self.spec, self.cameraHz, f)
+            return (prompt, dropped, self.spec, self.cameraHz, self.controller, f)
         }
 
         // Swap detectors here rather than in `configure`, so the outgoing one is never
@@ -172,15 +205,20 @@ final class FrameWorker: @unchecked Sendable {
             clock.cameraHz = cameraHz
             clock.setTarget(hz: spec.initialHz(cameraHz: cameraHz))
             clock.reset()
+            thermalGate.reset()
+            budgetGate.reset()
+            dropGate.reset()
         }
         if forced {
             clock.setTarget(hz: spec.initialHz(cameraHz: cameraHz))
+            lastIoU = nil
+            lastStep = 0
         }
 
         guard let current else {
             // No prompt yet: nothing to track, and the clock shouldn't start ticking.
             publish?(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
-                            drops: drops, spec: spec, motion: 0, motionMS: 0,
+                            drops: drops, spec: spec, motion: 0, motionMS: 0, demand: 0,
                             start: frameStart, error: nil))
             return
         }
@@ -202,14 +240,55 @@ final class FrameWorker: @unchecked Sendable {
             }
             let motionMS = (CACurrentMediaTime() - motionStart) * 1000
 
-            // A predictive source can raise the rate before the deadline check below.
-            clock.setTarget(hz: controller.next(
-                hz: clock.targetHz,
-                bounds: spec.hzBounds(cameraHz: cameraHz),
-                iou: nil,
-                motion: motion,
-                plausible: true
-            ))
+            // The three device legs act as ceilings on the bounds rather than terms in the
+            // loop: motion and IoU say how much work is needed, these say how much is
+            // affordable. Recomputed from current state every frame, so none of them latch —
+            // when the device recovers the ceiling lifts and the loop climbs back up. What
+            // they cannot do is raise the rate *above* `spec.upperBound`, which is what keeps
+            // a device signal from ever adding work. Thermal in particular is a coarse
+            // ratchet, and mixing a signal that moves on minutes into a loop that steps on
+            // frames would just make the loop chatter.
+            //
+            // All three are left inert under a fixed `.every`, whose bounds are collapsed on
+            // purpose — those runs are the experiment's controls and have to stay pinned.
+            let specBounds = spec.hzBounds(cameraHz: cameraHz)
+            let thermalCeiling = thermalGate.update(monitor.current, at: now, policy: policy)
+            let dropCeiling = dropGate.update(totalDropped: drops, policy: policy)
+            let budgetHz = budgetGate.update(cameraHz: cameraHz, policy: policy)
+
+            let bounds: ClosedRange<Double>
+            if specBounds.lowerBound < specBounds.upperBound {
+                // Most restrictive leg wins. `budgetHz` is absolute Hz; the other two scale.
+                let allowed = min(specBounds.upperBound * thermalCeiling * dropCeiling, budgetHz)
+                bounds = specBounds.lowerBound...max(specBounds.lowerBound, allowed)
+            } else {
+                bounds = specBounds
+            }
+
+            let dt = lastStep > 0 ? min(now - lastStep, 0.25) : 1 / max(cameraHz, 1)
+            lastStep = now
+
+            // `bounds` already carries the device-state ceiling (or not, per the policy), so
+            // both rules below adapt within whatever headroom the device allows. That is the
+            // only difference between `.legacy` and `.legacyState`.
+            let demand: Double
+            if policy.usesLegacyStep {
+                // Published behaviour: motion steps here, IoU steps again after the decoder.
+                demand = 0
+                clock.setTarget(hz: policy.legacyNext(
+                    hz: clock.targetHz, bounds: bounds,
+                    iou: nil, motion: motion, plausible: true
+                ))
+            } else {
+                // One step per frame, blending this frame's motion with the previous frame's
+                // IoU (the only IoU that can exist before the gate). Taken here, ahead of the
+                // gate, so a predictive source can still pull an encode forward onto this frame.
+                demand = policy.demand(motion: motion, iou: lastIoU) ?? 0
+                clock.setTarget(hz: policy.next(
+                    hz: clock.targetHz, bounds: bounds, dt: dt,
+                    motion: motion, iou: lastIoU
+                ))
+            }
 
             // The embedding is required by `decode`, so the first frame after a prompt
             // must encode regardless of the deadline.
@@ -328,24 +407,36 @@ final class FrameWorker: @unchecked Sendable {
                 }
             }
 
-            // Reactive half: hand the tracker outcome to the detector, then fold the IoU and
-            // the plausibility gate in. For `.every`, bounds collapse and this is inert.
+            // Reactive half: hand the tracker outcome to the detector, then close the loop.
             detector.observe(box: decoded.box, plausible: plausible, at: now)
-            clock.setTarget(hz: controller.next(
-                hz: clock.targetHz,
-                bounds: spec.hzBounds(cameraHz: cameraHz),
-                iou: decoded.iou,
-                motion: nil,
-                plausible: plausible
-            ))
+            lastIoU = decoded.iou
+            if policy.usesLegacyStep {
+                clock.setTarget(hz: policy.legacyNext(
+                    hz: clock.targetHz, bounds: bounds,
+                    iou: decoded.iou, motion: nil, plausible: plausible
+                ))
+            } else {
+                // The IoU was stashed above for next frame's step; the only thing that acts
+                // *now* is the lost-track rule, which can't afford to wait a frame.
+                clock.setTarget(hz: policy.recover(hz: clock.targetHz, bounds: bounds,
+                                                   plausible: plausible))
+            }
+
+            // Stage costs for the budget leg. Measured at the end of the frame and read at the
+            // start of the next, the same one-frame lag the IoU signal carries.
+            budgetGate.observe(
+                encodeMS: timing.map { $0.preprocessMS + $0.encoderMS },
+                decodeMS: decoded.decoderMS + decoded.maskBoxMS,
+                policy: policy
+            )
 
             publish?(result(size: size, mask: decoded.mask, encoded: willEncode, timing: timing,
                             decoded: decoded, drops: drops, spec: spec,
-                            motion: motion ?? 0, motionMS: motionMS,
+                            motion: motion ?? 0, motionMS: motionMS, demand: demand,
                             start: frameStart, error: nil))
         } catch {
             publish?(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
-                            drops: drops, spec: spec, motion: 0, motionMS: 0,
+                            drops: drops, spec: spec, motion: 0, motionMS: 0, demand: 0,
                             start: frameStart, error: error.localizedDescription))
         }
     }
@@ -366,10 +457,12 @@ final class FrameWorker: @unchecked Sendable {
                 maskBoxMS: out.maskBoxMS, totalMS: (now - start) * 1000,
                 iou: out.visible, dropped: drops, timestamp: now, error: nil,
                 strideLabel: "frame bank", encodeHzTarget: clock.cameraHz, encodeHzRealized: 0, realizedStride: 1,
-                motionSource: detector.source, motion: 0, motionMS: 0))
+                motionSource: detector.sourceLabel, motion: 0, motionMS: 0, motionDetail: MotionDetail(),
+                demand: 0, thermalCeiling: 1, thermalApplied: "nominal",
+                budgetCeilingHz: .infinity, dropCeiling: 1, dropRate: 0))
         } catch {
             publish?(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
-                            drops: drops, spec: spec, motion: 0, motionMS: 0,
+                            drops: drops, spec: spec, motion: 0, motionMS: 0, demand: 0,
                             start: start, error: error.localizedDescription))
         }
     }
@@ -394,7 +487,7 @@ final class FrameWorker: @unchecked Sendable {
     private func result(size: CGSize, mask: CGImage?, encoded: Bool,
                         timing: Segmenter.EncodeTiming?, decoded: Segmenter.Decoded?,
                         drops: Int, spec: StrideSpec, motion: Double, motionMS: Double,
-                        start: CFTimeInterval, error: String?) -> FrameResult {
+                        demand: Double, start: CFTimeInterval, error: String?) -> FrameResult {
         let now = CACurrentMediaTime()
         return FrameResult(
             frameSize: size, mask: mask, encoded: encoded,
@@ -406,7 +499,21 @@ final class FrameWorker: @unchecked Sendable {
             iou: decoded?.iou ?? 0, dropped: drops, timestamp: now, error: error,
             strideLabel: spec.label, encodeHzTarget: clock.targetHz,
             encodeHzRealized: clock.realizedHz, realizedStride: clock.realizedStride,
-            motionSource: detector.source, motion: motion, motionMS: motionMS
+            motionSource: detector.sourceLabel, motion: motion, motionMS: motionMS,
+            motionDetail: detector.detail, demand: demand,
+            thermalCeiling: thermalGate.ceiling, thermalApplied: Self.label(thermalGate.applied),
+            budgetCeilingHz: budgetGate.ceilingHz,
+            dropCeiling: dropGate.ceiling, dropRate: dropGate.rate
         )
+    }
+
+    private static func label(_ state: ProcessInfo.ThermalState) -> String {
+        switch state {
+        case .nominal: "nominal"
+        case .fair: "fair"
+        case .serious: "serious"
+        case .critical: "critical"
+        @unknown default: "unknown"
+        }
     }
 }

@@ -44,35 +44,46 @@ struct ParamsView: View {
                 }
 
                 Section {
-                    Picker("Signal", selection: $model.motionSource) {
-                        ForEach(MotionSource.allCases, id: \.self) { source in
-                            Text(source.label).tag(source)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    Toggle("Box displacement", isOn: $model.motionSignals.box)
+                    Toggle("Camera rotation (gyro)", isOn: $model.motionSignals.imu)
+                    Toggle("Scene translation (Vision)", isOn: $model.motionSignals.vision)
+                    LabeledContent("Signal", value: model.motionSignals.label)
+                        .font(.system(.body, design: .monospaced))
                 } header: {
-                    Text("Motion signal")
+                    Text("Motion signals")
                 } footer: {
                     Text(signalFooter)
                 }
 
-                if model.motionSource != .none {
+                if !model.motionSignals.isOff {
                     Section("Motion tuning") {
                         slider("Gain", value: $draft.gain, range: 0.1...5, format: "%.2f")
                         slider("Smoothing", value: $draft.smoothing, range: 0...0.95, format: "%.2f")
 
-                        if model.motionSource == .device || model.motionSource == .fused {
+                        if model.motionSignals.imu {
                             slider("Horizontal FOV", value: $draft.horizontalFOV,
                                    range: 0.5...1.6, format: "%.2f rad")
                         }
 
-                        if model.motionSource == .vision {
+                        if model.motionSignals.vision {
                             Stepper(value: $draft.visionStride, in: 1...8) {
                                 LabeledContent("Vision stride", value: "every \(draft.visionStride)")
                             }
                             .onChange(of: draft.visionStride) { commit() }
                         }
                     }
+                }
+
+                Section {
+                    LabeledContent("Policy", value: model.controller.policyLabel)
+                        .font(.system(.body, design: .monospaced))
+                } header: {
+                    Text("Adaptation policy")
+                } footer: {
+                    Text("""
+                    The loop and the three device-feedback legs live on the Feedback tab, \
+                    where each sits next to what it is currently doing.
+                    """)
                 }
 
                 Section {
@@ -98,7 +109,9 @@ struct ParamsView: View {
             }
             .navigationTitle("Params")
         }
-        .onAppear { draft = model.motionParams }
+        .onAppear {
+            draft = model.motionParams
+        }
     }
 
     private func slider(_ label: String, value: Binding<Double>,
@@ -119,14 +132,19 @@ struct ParamsView: View {
         model.motionParams = draft
     }
 
+
+
     private var signalFooter: String {
-        switch model.motionSource {
-        case .box:    "Box-center displacement. Free — the tracker already computes the box."
-        case .device: "Gyro + accelerometer. Predictive, and catches whole-scene pans the box can't see."
-        case .vision: "Frame-to-frame registration. Measures scene motion directly, but costs real time on the frame queue."
-        case .fused:  "Max of box and device. Fires when either says the scene is moving."
-        case .none:   "Control condition — always zero. Isolates the stride mechanism from the signal."
+        guard !model.motionSignals.isOff else {
+            return "Control condition — always zero. Isolates the stride mechanism from the signal."
         }
+        return """
+        Combined by max, so adding a signal can only raise the reading. Box is free and \
+        reactive (known after the decoder). Gyro is free and predictive — it can pull an \
+        encode onto the current frame — and catches whole-scene pans the box can't see. \
+        Vision is the only one that measures camera translation, and the only one that costs \
+        real time on the frame queue; that cost shows up in motion_ms.
+        """
     }
 }
 

@@ -32,7 +32,7 @@ struct MetricsView: View {
 
                 Section("Configuration") {
                     row("Stride", model.strideSpec.label)
-                    row("Signal", model.motionSource.label)
+                    row("Signal", model.motionSignals.label)
                     row("Camera", String(format: "%.0f Hz", model.cameraHz))
                     if !model.scene.isEmpty { row("Scene", model.scene) }
                 }

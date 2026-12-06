@@ -164,6 +164,13 @@ final class RunModel {
 
     private(set) var motionValue: Double = 0
     private(set) var motionMS: Double = 0
+    private(set) var motionDetail = MotionDetail()
+    private(set) var demand: Double = 0
+    private(set) var thermalCeiling: Double = 1
+    private(set) var thermalApplied = "nominal"
+    private(set) var budgetCeilingHz: Double = .infinity
+    private(set) var dropCeiling: Double = 1
+    private(set) var dropRate: Double = 0
 
     /// The knob. Free to change mid-run; takes effect on the next frame.
     var strideSpec: StrideSpec = .every(1) {
@@ -178,11 +185,16 @@ final class RunModel {
         }
     }
     /// Which signal drives the adaptive controller. Inert under a fixed `.every` stride.
-    var motionSource: MotionSource = .box {
+    var motionSignals = MotionSignals() {
         didSet { reconfigure(replaceDetector: true) }
     }
     var motionParams = MotionParams() {
         didSet { reconfigure(replaceDetector: true) }
+    }
+    /// The adaptation policy: level breakpoints, α, and the thermal ceiling. Inert under a
+    /// fixed `.every` stride, whose bounds are collapsed on purpose.
+    var controller = StrideController() {
+        didSet { reconfigure() }
     }
 
     /// Scene label for the CSV. The one variable the app can't measure, so it has to be typed.
@@ -217,8 +229,8 @@ final class RunModel {
 
     private func reconfigure(replaceDetector: Bool = false) {
         worker?.configure(stride: strideSpec, cameraHz: cameraHz,
-                          motion: replaceDetector ? motionSource : nil,
-                          motionParams: motionParams)
+                          motion: replaceDetector ? motionSignals : nil,
+                          motionParams: motionParams, controller: controller)
         // A config change mid-recording would silently mix two configs into one run.
         if isRecording { restartRecording() }
     }
@@ -240,8 +252,9 @@ final class RunModel {
     var config: RunConfig {
         RunConfig(encoderModel: useFrameBank ? "FrameBank-L0+adapters+EdgeTAMmemory" : modelName,
                   encoderUnits: useFrameBank ? "cpuAndGPU" : Self.liveEncoder.unitsName, decoderUnits: "cpuAndGPU",
-                  stride: strideSpec, motionSource: motionSource,
-                  motionParams: motionParams, cameraHz: cameraHz, scene: scene)
+                  stride: strideSpec, motionSignals: motionSignals,
+                  motionParams: motionParams, controller: controller,
+                  cameraHz: cameraHz, scene: scene)
     }
 
     func toggleRecording() {
@@ -305,9 +318,40 @@ final class RunModel {
     /// Reading plus what it cost to take. The cost belongs on screen because a detector
     /// that runs on the frame queue perturbs the latency it's meant to manage.
     var motionText: String {
-        guard motionSource != .none else { return "off" }
+        guard !motionSignals.isOff else { return "off" }
         let value = String(format: "%.3f", motionValue)
         return motionMS > 0.05 ? value + String(format: " (%.1f ms)", motionMS) : value
+    }
+
+    var budgetCeilingText: String {
+        budgetCeilingHz.isFinite ? String(format: "%.1f Hz", budgetCeilingHz) : "—"
+    }
+
+    /// Milliseconds of compute per second of video, the quantity the PDF's right-hand panel
+    /// plots. The decoder is charged on every camera frame, the encoder only on the ones it
+    /// runs — at 1000 the pipeline is exactly at the wall.
+    var computePerSecondText: String {
+        guard encodeMS > 0 || decodeMS > 0 else { return "—" }
+        let total = encodeHzRealized * encodeMS + cameraHz * decodeMS
+        return String(format: "%.0f ms", total)
+    }
+
+    /// Which ceiling is currently lowest, in the stride spec's own terms. The one number that
+    /// says *why* a run landed where it did without reading the CSV afterwards.
+    var bindingLegText: String {
+        let spec = strideSpec.hzBounds(cameraHz: cameraHz).upperBound
+        guard spec > 0 else { return "none" }
+
+        var legs: [(String, Double)] = []
+        if controller.thermalEnabled { legs.append(("thermal", spec * thermalCeiling)) }
+        if controller.dropsEnabled { legs.append(("drops", spec * dropCeiling)) }
+        if controller.budgetEnabled, budgetCeilingHz.isFinite {
+            legs.append(("budget", budgetCeilingHz))
+        }
+        guard let tightest = legs.min(by: { $0.1 < $1.1 }), tightest.1 < spec - 0.01 else {
+            return "none"
+        }
+        return String(format: "%@ (%.1f Hz)", tightest.0, tightest.1)
     }
 
     var thermalText: String {
@@ -343,7 +387,7 @@ final class RunModel {
             modelName = segmenter.encoderName
             self.segmenter = segmenter
 
-            let worker = FrameWorker(segmenter: segmenter)
+            let worker = FrameWorker(segmenter: segmenter, monitor: monitor)
             worker.publish = { @Sendable [weak self] result in
                 // Bind before the Task: a `weak self` capture is a var, and referencing a
                 // captured var from concurrently-executing code is an error in Swift 6.
@@ -351,7 +395,7 @@ final class RunModel {
                 Task { @MainActor in self.apply(result) }
             }
             worker.attach(to: camera)
-            worker.configure(stride: strideSpec, cameraHz: cameraHz)
+            worker.configure(stride: strideSpec, cameraHz: cameraHz, controller: controller)
             self.worker = worker
         } catch {
             errorText = error.localizedDescription
@@ -411,6 +455,13 @@ final class RunModel {
         realizedStride = result.realizedStride
         motionValue = result.motion
         motionMS = motionMS == 0 ? result.motionMS : motionMS * 0.9 + result.motionMS * 0.1
+        motionDetail = result.motionDetail
+        demand = result.demand
+        thermalCeiling = result.thermalCeiling
+        thermalApplied = result.thermalApplied
+        budgetCeilingHz = result.budgetCeilingHz
+        dropCeiling = result.dropCeiling
+        dropRate = result.dropRate
 
         // Decode and IoU must be sampled on *every* frame. Gating them on `result.encoded`
         // would only ever sample the frames where the embedding is freshest, which is
@@ -445,6 +496,15 @@ final class RunModel {
         row.iou = result.iou
         row.motion = result.motion
         row.motionMS = result.motionMS
+        row.motionBox = result.motionDetail.box
+        row.motionRotation = result.motionDetail.rotation
+        row.motionVision = result.motionDetail.vision
+        row.demand = result.demand
+        row.thermalCeiling = result.thermalCeiling
+        row.thermalApplied = result.thermalApplied
+        row.budgetCeilingHz = result.budgetCeilingHz
+        row.dropCeiling = result.dropCeiling
+        row.dropRate = result.dropRate
         row.encodeHzTarget = result.encodeHzTarget
         row.encodeHzRealized = result.encodeHzRealized
         row.realizedStride = result.realizedStride

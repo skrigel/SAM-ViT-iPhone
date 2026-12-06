@@ -20,56 +20,92 @@ import CoreMotion
 ///
 /// Called only on the camera frame queue.
 protocol MotionDetector: AnyObject {
-    var source: MotionSource { get }
+    /// Name of the signal set, for telemetry. See `MotionSignals.label`.
+    var sourceLabel: String { get }
     func start()
     func stop()
     /// Queried before the encode gate. `nil` means "no reading yet" — the controller ignores it.
     func motion(at now: CFTimeInterval, buffer: CVPixelBuffer) -> Double?
     /// Tracker outcome, fed back after decode.
     func observe(box: CGRect, plausible: Bool, at now: CFTimeInterval)
+    /// Breakdown of the last reading, for telemetry only. The controller never sees this.
+    var detail: MotionDetail { get }
 }
 
 extension MotionDetector {
     func start() {}
     func stop() {}
     func observe(box: CGRect, plausible: Bool, at now: CFTimeInterval) {}
+    var detail: MotionDetail { MotionDetail() }
 }
 
-/// The config axis: Codable so it lands in a run's CSV header, CaseIterable so it's a picker.
-enum MotionSource: String, Codable, CaseIterable, Hashable {
-    /// Box-center displacement. Free — the tracker already computes the box.
-    case box
-    /// Gyro + accelerometer. Predictive, and catches camera motion the box can't see
-    /// (whole-scene pan where the target stays centered in frame).
-    case device
-    /// Vision translational registration between consecutive frames. Measures scene motion
-    /// directly, but costs real time on the frame queue — see `VisionMotionDetector`.
-    case vision
-    /// Max of box and device. Fires when either says the scene is moving.
-    case fused
-    /// Always zero: the control condition. Isolates how much adaptation the signal is
-    /// actually buying versus the stride mechanism alone.
-    case none
+/// What a reading was made of, split by source. Logged per frame so a fused run is
+/// attributable — a combined scalar can't tell you whether the rate went up because the
+/// object moved in frame, because the camera panned, or because the whole scene slid.
+struct MotionDetail: Hashable, Sendable {
+    /// Object displacement in frame, from the tracked box. Free.
+    var box: Double = 0
+    /// Camera rotation, gyro sweep against the field of view. Free and predictive.
+    var rotation: Double = 0
+    /// Scene translation, measured by Vision registration. Costs time on the frame queue.
+    var vision: Double = 0
 
-    var label: String {
-        switch self {
-        case .box: "box"; case .device: "imu"; case .vision: "vision"
-        case .fused: "fused"; case .none: "off"
-        }
+    static func max(_ a: MotionDetail, _ b: MotionDetail) -> MotionDetail {
+        MotionDetail(box: Swift.max(a.box, b.box),
+                     rotation: Swift.max(a.rotation, b.rotation),
+                     vision: Swift.max(a.vision, b.vision))
     }
+}
+
+/// Which motion signals feed the controller. Factorial rather than an enum of named
+/// combinations, for the same reason the control-plane legs are: any subset should be
+/// sweepable, and "box plus one more thing" is the comparison that actually isolates what
+/// the extra signal buys.
+///
+/// Box is the base and is on by default. It is free — the tracker already computes the box —
+/// so there is no cost argument for running without it, and every published result used it.
+/// Turning everything off is the control condition: it isolates how much adaptation the
+/// signals are buying versus the stride mechanism alone.
+struct MotionSignals: Hashable, Codable {
+    /// Box-centre displacement. Free, reactive (known only after the decoder runs).
+    var box = true
+    /// Gyro rotation rate. Free and *predictive* — a reading exists before the encode gate,
+    /// so it can pull an encode onto the current frame. Catches whole-scene pans that leave
+    /// the target centred in frame, which produce zero box motion but a stale embedding.
+    var imu = false
+    /// Vision registration between consecutive frames. The only signal that measures camera
+    /// *translation*, and the only one that costs real time on the frame queue to get it —
+    /// that cost lands inside the latency it is helping manage, so `motionMS` reports it.
+    ///
+    /// This is what the accelerometer would have been for, done properly: `userAcceleration`
+    /// can't be converted to frame fraction without knowing the subject's distance, whereas
+    /// registration reads displacement straight off the image with nothing fitted.
+    var vision = false
+
+    /// Deterministic name for the CSV: `box`, `box+imu`, `box+imu+vision`, `off`.
+    var label: String {
+        var parts: [String] = []
+        if box { parts.append("box") }
+        if imu { parts.append("imu") }
+        if vision { parts.append("vision") }
+        return parts.isEmpty ? "off" : parts.joined(separator: "+")
+    }
+
+    var isOff: Bool { !box && !imu && !vision }
 
     func makeDetector(_ params: MotionParams = MotionParams()) -> MotionDetector {
-        switch self {
-        case .box:    BoxMotionDetector(params: params)
-        case .device: DeviceMotionDetector(params: params)
-        case .vision: VisionMotionDetector(params: params)
-        case .fused:  FusedMotionDetector(params: params)
-        case .none:   NullMotionDetector()
-        }
+        var children: [MotionDetector] = []
+        if box { children.append(BoxMotionDetector(params: params)) }
+        if imu { children.append(DeviceMotionDetector(params: params)) }
+        if vision { children.append(VisionMotionDetector(params: params)) }
+        guard !children.isEmpty else { return NullMotionDetector() }
+        // One child still goes through the composite, so the detail breakdown and the
+        // combination rule are identical whether or not anything is fused.
+        return FusedMotionDetector(children: children, label: label)
     }
 }
 
-/// Per-source tuning. Separate from `MotionSource` so you can sweep gain at a fixed source.
+/// Per-source tuning. Separate from `MotionSignals` so gain can be swept at a fixed signal set.
 struct MotionParams: Hashable, Codable {
     /// Scales a source's raw reading onto the common "fraction per frame" axis.
     var gain: Double = 1
@@ -86,10 +122,11 @@ struct MotionParams: Hashable, Codable {
 /// Box-center displacement as a fraction of the box diagonal. Scale-free, so it doesn't
 /// bias toward large boxes. This is the heuristic that was inline in FrameWorker.
 final class BoxMotionDetector: MotionDetector {
-    let source = MotionSource.box
+    let sourceLabel = "box"
     private let params: MotionParams
     private var lastBox: CGRect?
     private var value: Double?
+    private(set) var detail = MotionDetail()
 
     init(params: MotionParams) { self.params = params }
 
@@ -103,22 +140,29 @@ final class BoxMotionDetector: MotionDetector {
         let diagonal = (last.width * last.width + last.height * last.height).squareRoot()
         guard diagonal > 0 else { return }
         let raw = Double((dx * dx + dy * dy).squareRoot() / diagonal) * params.gain
+        detail = MotionDetail(box: raw)
         value = smooth(value, raw, params.smoothing)
     }
 }
 
 // MARK: - Device motion (predictive)
 
-/// Rotation rate from the gyro, converted to "fraction of frame width per frame": a pan of
-/// ω rad/s over dt seconds sweeps ω·dt radians, against a horizontal FOV of ~1.05 rad.
+/// Gyro rotation rate, converted to "fraction of frame width per frame": a pan of ω rad/s
+/// over dt seconds sweeps ω·dt radians, against a horizontal FOV of ~1.05 rad.
 ///
 /// Sees what the box cannot: a pan that moves the whole scene while the tracked object stays
 /// in the same place in frame produces zero box motion but a stale embedding all the same.
+///
+/// Rotation only, deliberately. `userAcceleration` would cover camera *translation*, but
+/// converting it to frame fraction needs the subject's distance — without depth any gain is a
+/// fitted constant standing in for a missing measurement. `MotionSignals.vision` measures the
+/// same quantity properly, straight off the image; enable `MotionSignals.vision` when translation matters.
 final class DeviceMotionDetector: MotionDetector {
-    let source = MotionSource.device
+    let sourceLabel = "imu"
     private let params: MotionParams
     private var value: Double?
     private var lastSample: CFTimeInterval = 0
+    private(set) var detail = MotionDetail()
 
     #if os(iOS)
     private let manager = CMMotionManager()
@@ -152,6 +196,8 @@ final class DeviceMotionDetector: MotionDetector {
         // Yaw and pitch sweep the image; roll mostly doesn't translate the scene.
         let sweep = (r.y * r.y + r.x * r.x).squareRoot()
         let raw = (sweep * dt) / max(params.horizontalFOV, 0.01) * params.gain
+
+        detail = MotionDetail(rotation: raw)
         value = smooth(value, raw, params.smoothing)
         return value
         #else
@@ -169,12 +215,13 @@ final class DeviceMotionDetector: MotionDetector {
 /// perturbs the pipeline it measures. `FrameResult.motionMS` reports that cost so it can be
 /// subtracted. `visionStride` keeps it off most frames.
 final class VisionMotionDetector: MotionDetector {
-    let source = MotionSource.vision
+    let sourceLabel = "vision"
     private let params: MotionParams
     private let handler = VNSequenceRequestHandler()
     private var previous: CVPixelBuffer?
     private var counter = 0
     private var value: Double?
+    private(set) var detail = MotionDetail()
 
     init(params: MotionParams) { self.params = params }
 
@@ -195,6 +242,7 @@ final class VisionMotionDetector: MotionDetector {
         let width = Double(CVPixelBufferGetWidth(buffer))
         guard width > 0 else { return value }
         let raw = (Double(t.tx * t.tx + t.ty * t.ty).squareRoot() / width) * params.gain
+        detail = MotionDetail(vision: raw)
         value = smooth(value, raw, params.smoothing)
         return value
     }
@@ -202,14 +250,17 @@ final class VisionMotionDetector: MotionDetector {
 
 // MARK: - Composites
 
-/// Max of box and device: fires when either signal says the embedding is going stale.
-/// Max rather than sum so one source saturating doesn't drown the other out.
+/// Max over its children: fires when any signal says the embedding is going stale.
+/// Max rather than sum so one source saturating doesn't drown the others out, and so adding
+/// a child can only ever raise the reading — which keeps `fused` and `fusedVision`
+/// comparable as a cost ladder rather than two differently-scaled signals.
 final class FusedMotionDetector: MotionDetector {
-    let source = MotionSource.fused
+    let sourceLabel: String
     private let children: [MotionDetector]
 
-    init(params: MotionParams) {
-        children = [BoxMotionDetector(params: params), DeviceMotionDetector(params: params)]
+    init(children: [MotionDetector], label: String) {
+        self.children = children
+        self.sourceLabel = label
     }
 
     func start() { children.forEach { $0.start() } }
@@ -222,11 +273,15 @@ final class FusedMotionDetector: MotionDetector {
     func observe(box: CGRect, plausible: Bool, at now: CFTimeInterval) {
         children.forEach { $0.observe(box: box, plausible: plausible, at: now) }
     }
+
+    var detail: MotionDetail {
+        children.map(\.detail).reduce(MotionDetail(), MotionDetail.max)
+    }
 }
 
 /// Control condition: the stride controller sees no motion signal at all.
 final class NullMotionDetector: MotionDetector {
-    let source = MotionSource.none
+    let sourceLabel = "off"
     func motion(at now: CFTimeInterval, buffer: CVPixelBuffer) -> Double? { nil }
 }
 

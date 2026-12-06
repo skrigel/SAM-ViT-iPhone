@@ -12,18 +12,31 @@ struct RunConfig: Codable, Equatable, Hashable {
     var encoderUnits = "cpuAndGPU"
     var decoderUnits = "all"
     var stride: StrideSpec = .every(1)
-    var motionSource: MotionSource = .box
+    var motionSignals = MotionSignals()
     var motionParams = MotionParams()
+    var controller = StrideController()
     var cameraHz: Double = 30
     /// Free-text scene label, e.g. "handheld-pan-mug". The one variable the app can't measure.
     var scene = ""
 
     /// Deterministic and human-readable. Swift's synthesized `hashValue` is seeded per
     /// launch, so it can't be used to join rows across runs.
+    ///
+    /// Carries the swept policy axes — the signal set, the loop, α, and which control-plane
+    /// legs are live — because without them two policies land on the same `config_id` in
+    /// `runs.csv` and a `GROUP BY` silently averages them together.
     var configID: String {
-        [encoderModel, encoderUnits, decoderUnits, stride.label,
-         motionSource.rawValue, "g\(motionParams.gain)", "\(Int(cameraHz))hz"]
-            .joined(separator: "|")
+        var parts = [encoderModel, encoderUnits, decoderUnits, stride.label,
+                     motionSignals.label, "g\(motionParams.gain)", controller.policyLabel]
+        // Emit only the knobs the chosen policy actually reads — stamping α onto a legacy run
+        // would imply it was sensitive to something that never touched it.
+        if controller.usesDeviceState {
+            parts.append(controller.thermalEnabled ? "therm" : "notherm")
+        }
+        if !controller.usesLegacyStep {
+            parts.append("w\(controller.motionWeight)")
+        }
+        return (parts + ["\(Int(cameraHz))hz"]).joined(separator: "|")
     }
 }
 
@@ -40,6 +53,20 @@ struct FrameRow: Sendable {
     var iou: Float = 0
     var motion: Double = 0
     var motionMS: Double = 0
+    /// The reading split by source, so a fused run is attributable without rerunning.
+    var motionBox: Double = 0
+    var motionRotation: Double = 0
+    var motionVision: Double = 0
+    /// What the controller acted on: blended demand, and what thermal allowed it to do.
+    var demand: Double = 0
+    var thermalCeiling: Double = 1
+    /// The state the ceiling reflects. Lags `device.thermal` on the way down — that gap is
+    /// the ratchet working, and is worth being able to see in the CSV.
+    var thermalApplied = "nominal"
+    /// Encode rate the latency budget allowed, in Hz. Empty in the CSV when the leg is off.
+    var budgetCeilingHz: Double = .infinity
+    var dropCeiling: Double = 1
+    var dropRate: Double = 0
     var encodeHzTarget: Double = 0
     var encodeHzRealized: Double = 0
     var realizedStride: Double = 0
@@ -87,6 +114,14 @@ struct RunSummary: Sendable {
     var thermalAtStart = "nominal"
     var thermalAtEnd = "nominal"
     var meanCPUPercent: Double = 0
+
+    /// Mean blended demand. The policy's own account of how hard it thought it was working,
+    /// against `realizedStride` as what it actually did.
+    var meanDemand: Double = 0
+    /// Fraction of frames *any* control-plane leg held the rate below what the stride spec
+    /// allowed. Zero here means a run with legs enabled never actually exercised them — which
+    /// otherwise reads as a null result rather than an untested condition.
+    var throttledFraction: Double = 0
 
     struct Percentiles: Sendable {
         var p50: Double = 0
@@ -139,7 +174,7 @@ final class TelemetryLog: @unchecked Sendable {
         stop()   // never leave a run half-open
 
         let stamp = Self.stampFormatter.string(from: Date())
-        let id = "\(stamp)-\(config.stride.label.replacingOccurrences(of: " ", with: ""))-\(config.motionSource.rawValue)"
+        let id = "\(stamp)-\(config.stride.label.replacingOccurrences(of: " ", with: ""))-\(config.motionSignals.label)"
         let url = Self.directory.appendingPathComponent("frames-\(id).csv")
 
         lock.withLock {
@@ -302,6 +337,15 @@ final class TelemetryLog: @unchecked Sendable {
         s.thermalAtEnd = rows.last?.device.thermalLabel ?? "nominal"
         let cpu = rows.map(\.device.cpuPercent).filter { $0 > 0 }
         s.meanCPUPercent = cpu.isEmpty ? 0 : cpu.reduce(0, +) / Double(cpu.count)
+
+        s.meanDemand = rows.isEmpty ? 0 : rows.reduce(0.0) { $0 + $1.demand } / Double(rows.count)
+        // Any leg binding, not just thermal: budget reports an absolute Hz rather than a
+        // fraction, so it counts when it lands under the rate the clock was actually asking for.
+        let throttled = rows.filter {
+            $0.thermalCeiling < 1 || $0.dropCeiling < 1
+                || ($0.budgetCeilingHz.isFinite && $0.budgetCeilingHz < $0.encodeHzTarget)
+        }.count
+        s.throttledFraction = rows.isEmpty ? 0 : Double(throttled) / Double(rows.count)
         return s
     }
 
@@ -322,11 +366,13 @@ final class TelemetryLog: @unchecked Sendable {
     static let header = [
         "run_id", "config_id", "scene", "frame", "t_s", "encoded",
         "preprocess_ms", "encoder_ms", "decoder_ms", "maskbox_ms", "total_ms",
-        "iou", "motion", "motion_ms",
+        "iou", "motion", "motion_ms", "motion_box", "motion_rot", "motion_vision",
+        "demand", "thermal_ceiling", "thermal_applied",
+        "budget_ceiling_hz", "drop_ceiling", "drop_rate",
         "encode_hz_target", "encode_hz_realized", "realized_stride",
         "dropped", "fps",
         "thermal", "low_power", "mem_mb", "cpu_pct",
-        "stride", "motion_source", "encoder_model", "encoder_units", "decoder_units",
+        "stride", "motion_source", "policy", "encoder_model", "encoder_units", "decoder_units",
         "camera_hz", "error"
     ].joined(separator: ",")
 
@@ -340,7 +386,9 @@ final class TelemetryLog: @unchecked Sendable {
         "load_ms", "first_predict_ms", "drift_pct",
         "contention_ratio", "encoder_fastest_ms",
         "thermal_start", "thermal_end", "mean_cpu_pct",
-        "stride", "motion_source", "encoder_model", "encoder_units", "decoder_units", "camera_hz"
+        "mean_demand", "throttled_frac",
+        "stride", "motion_source", "policy", "motion_weight", "thermal_enabled",
+        "encoder_model", "encoder_units", "decoder_units", "camera_hz"
     ].joined(separator: ",")
 
     private static func line(_ r: FrameRow, runID: String, config: RunConfig) -> String {
@@ -348,11 +396,15 @@ final class TelemetryLog: @unchecked Sendable {
             runID, config.configID, escape(config.scene), "\(r.frame)", f(r.t, 4), r.encoded ? "1" : "0",
             f(r.preprocessMS), f(r.encoderMS), f(r.decoderMS), f(r.maskBoxMS), f(r.totalMS),
             f(Double(r.iou), 4), f(r.motion, 5), f(r.motionMS),
+            f(r.motionBox, 5), f(r.motionRotation, 5), f(r.motionVision, 5),
+            f(r.demand, 4), f(r.thermalCeiling, 3), r.thermalApplied,
+            r.budgetCeilingHz.isFinite ? f(r.budgetCeilingHz, 2) : "",
+            f(r.dropCeiling, 3), f(r.dropRate, 4),
             f(r.encodeHzTarget), f(r.encodeHzRealized), f(r.realizedStride, 3),
             "\(r.dropped)", f(r.fps),
             r.device.thermalLabel, r.device.lowPowerMode ? "1" : "0",
             f(r.device.availableMemoryMB, 1), f(r.device.cpuPercent, 1),
-            config.stride.label, config.motionSource.rawValue,
+            config.stride.label, config.motionSignals.label, config.controller.policyLabel,
             escape(config.encoderModel), config.encoderUnits, config.decoderUnits,
             f(config.cameraHz, 1), escape(r.error ?? "")
         ].joined(separator: ",")
@@ -370,7 +422,10 @@ final class TelemetryLog: @unchecked Sendable {
             f(s.loadMS), f(s.firstPredictMS), f(s.driftPercent, 2),
             f(s.contentionRatio, 3), f(s.encoderFastestMS),
             s.thermalAtStart, s.thermalAtEnd, f(s.meanCPUPercent, 1),
-            config.stride.label, config.motionSource.rawValue,
+            f(s.meanDemand, 4), f(s.throttledFraction, 4),
+            config.stride.label, config.motionSignals.label, config.controller.policyLabel,
+            f(config.controller.motionWeight, 2),
+            config.controller.thermalEnabled ? "1" : "0",
             escape(config.encoderModel), config.encoderUnits, config.decoderUnits,
             f(config.cameraHz, 1)
         ].joined(separator: ",")
