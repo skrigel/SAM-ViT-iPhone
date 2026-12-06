@@ -16,6 +16,9 @@ struct ContentView: View {
             Tab("Params", systemImage: "slider.horizontal.3") {
                 ParamsView(model: model)
             }
+            Tab("Feedback", systemImage: "arrow.trianglehead.2.clockwise") {
+                DeviceStateView(model: model)
+            }
             Tab("Plan", systemImage: "cpu") {
                 ComputePlanView()
             }
