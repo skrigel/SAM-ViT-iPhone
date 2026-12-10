@@ -208,7 +208,9 @@ final class DeviceMotionDetector: MotionDetector {
 
 // MARK: - Vision (predictive, not free)
 
-/// Translational registration between consecutive frames, as a fraction of frame width.
+/// Translational registration, as a fraction of frame width **per frame**. Registration runs
+/// every `visionStride` frames, so the measured displacement is divided back down by the span
+/// it covers — the controller's thresholds are per-frame and shared across sources.
 ///
 /// Caveat worth keeping in mind when reading results: this runs *on the frame queue*, so its
 /// own cost lands inside the latency it is helping to manage — a detector that costs 3 ms
@@ -220,6 +222,9 @@ final class VisionMotionDetector: MotionDetector {
     private let handler = VNSequenceRequestHandler()
     private var previous: CVPixelBuffer?
     private var counter = 0
+    /// `counter` when `previous` was captured, so the span the registration actually covers
+    /// is measured rather than assumed. See the division by `span` below.
+    private var previousCounter = 0
     private var value: Double?
     private(set) var detail = MotionDetail()
 
@@ -230,8 +235,9 @@ final class VisionMotionDetector: MotionDetector {
         guard counter % max(1, params.visionStride) == 0 else { return value }
         // Retain exactly one previous frame: holding more of the camera's buffer pool
         // starves the capture pipeline and shows up as drops.
-        defer { previous = buffer }
-        guard let previous else { return value }
+        let span = counter - previousCounter
+        defer { previous = buffer; previousCounter = counter }
+        guard let previous, span > 0 else { return value }
 
         let request = VNTranslationalImageRegistrationRequest(targetedCVPixelBuffer: buffer)
         guard (try? handler.perform([request], on: previous)) != nil,
@@ -241,7 +247,13 @@ final class VisionMotionDetector: MotionDetector {
         let t = observation.alignmentTransform
         let width = Double(CVPixelBufferGetWidth(buffer))
         guard width > 0 else { return value }
-        let raw = (Double(t.tx * t.tx + t.ty * t.ty).squareRoot() / width) * params.gain
+        // Divided by `span`: registration runs every `visionStride` frames, so the
+        // displacement it reports covers that many frames, while every other detector —
+        // and the thresholds all of them are compared against — is on a per-frame axis.
+        // Without this, raising `visionStride` to make the detector cheaper also silently
+        // scales its reading up, and the signal looks more urgent the less often it runs.
+        let raw = (Double(t.tx * t.tx + t.ty * t.ty).squareRoot() / width)
+            * params.gain / Double(span)
         detail = MotionDetail(vision: raw)
         value = smooth(value, raw, params.smoothing)
         return value

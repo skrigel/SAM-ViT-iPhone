@@ -63,13 +63,30 @@ struct EncodeClock {
 
     private(set) var targetHz: Double = 30
     private var scheduled: CFTimeInterval = 0
+    /// Optional rather than a 0 sentinel: 0 is a legitimate timestamp on any clock whose
+    /// origin is the run, and conflating it with "never encoded" silently disables the
+    /// deadline pull-in below on the first interval.
+    private var lastEncode: CFTimeInterval?
     private var recent: [CFTimeInterval] = []   // encode timestamps, trailing window
 
     /// Window used for the realized-rate readout.
     private let window: CFTimeInterval = 2.0
 
     mutating func setTarget(hz: Double) {
+        let previous = targetHz
         targetHz = max(0.1, hz)
+
+        // Speeding up has to move the *pending* deadline, not just the one after it. Without
+        // this the controller's reaction waits out a period sized by the old, slower rate —
+        // up to four camera frames under `adaptive 1–4` — which is precisely the lag a
+        // predictive signal exists to remove, so the IMU and Vision legs would be evaluated
+        // with their whole mechanism disabled.
+        //
+        // Asymmetric on purpose: slowing down leaves the deadline alone. The frame the clock
+        // already committed to still encodes, and the longer period applies from there — a
+        // decaying rate must not be able to defer work indefinitely.
+        guard targetHz > previous, let lastEncode else { return }
+        scheduled = min(scheduled, lastEncode + 1 / targetHz)
     }
 
     /// A frame arriving just shy of the deadline still counts. Without this, camera jitter
@@ -99,6 +116,7 @@ struct EncodeClock {
     }
 
     private mutating func record(_ t: CFTimeInterval) {
+        lastEncode = t
         recent.append(t)
         while let first = recent.first, t - first > window { recent.removeFirst() }
     }
@@ -120,6 +138,7 @@ struct EncodeClock {
 
     mutating func reset() {
         scheduled = 0
+        lastEncode = nil
         recent.removeAll()
     }
 }
@@ -128,21 +147,8 @@ struct EncodeClock {
 /// grid — the whole point of adaptive is landing *between* the fixed points) and only clamps
 /// to the spec's bounds. For `.every`, the bounds collapse so this is a no-op by construction.
 ///
-/// The rate still walks multiplicatively toward a bound, as it always has. Two things changed:
-///
-///   - **The step size slides with the evidence** instead of being one of two fixed factors.
-///     `demand` is a continuous [0, 1] reading of how stale the embedding is about to get;
-///     0.5 holds, above speeds up, below decays, and the step scales with the distance from
-///     0.5. Gentle drift nudges the rate, a hard yank slams it. Collapse each level function
-///     to a step at its midpoint and this reduces exactly to the old binary behaviour, so the
-///     published adaptive result is the degenerate case rather than a different policy.
-///   - **One step per frame, scaled by elapsed time.** The old `next` was called twice per
-///     frame — once before the encode gate with motion, once after the decoder with IoU — so
-///     a per-call factor decayed twice per frame, and the wall-clock gap between the two calls
-///     silently decided how much authority each signal had. `×1.35 per frame` also meant
-///     different things at 15, 30 and 60 fps, which contaminated any sweep across `cameraHz`.
-///     Now both signals enter one step, split by `motionWeight`, with the exponent scaled by
-///     `dt · referenceHz`.
+/// The rate walks multiplicatively toward a bound: evidence that the cached embedding is going
+/// stale speeds it up, the absence of such evidence lets it decay. See `legacyNext`.
 struct StrideController: Codable, Hashable {
 
     /// How the rate walks. Independent of which signals feed it, so the loop shape and the
@@ -164,8 +170,8 @@ struct StrideController: Codable, Hashable {
     //
     // The poster's diagram has three device inputs. Each is an independent toggle rather than
     // a rung on a fixed ladder, so any subset can be swept — the cumulative ladder
-    // (legacy → +thermal → +budget → +drops → sliding) is just one path through the 2×2³ grid,
-    // and a one-at-a-time ablation is another.
+    // (none → +thermal → +budget → +drops) is just one path through the 2³ grid, and a
+    // one-at-a-time ablation is another.
     //
     // All three are **ceilings on the bounds**, never terms in the loop. They answer "how much
     // work is affordable", while motion and IoU answer "how much is needed". Keeping them on
@@ -178,8 +184,7 @@ struct StrideController: Codable, Hashable {
     /// Frames the camera dropped because the pipeline was busy.
     var dropsEnabled = false
 
-    /// Identifies the combination for the CSV, e.g. `legacy`, `legacy+thermal+budget`,
-    /// `sliding+thermal+budget+drops`.
+    /// Identifies the combination for the CSV, e.g. `legacy`, `legacy+thermal+budget`.
     var policyLabel: String {
         var parts = [loop.label]
         if thermalEnabled { parts.append("thermal") }
@@ -209,7 +214,7 @@ struct StrideController: Codable, Hashable {
     ///     and 60 fps.
     ///
     /// Both are defects, and both are what the published numbers were measured with. Fixing
-    /// them here would retroactively invalidate the poster; `.sliding` fixes them instead.
+    /// them would retroactively invalidate the poster, so they stay.
     func legacyNext(hz: Double, bounds: ClosedRange<Double>,
                     iou: Float?, motion: Double?, plausible: Bool) -> Double {
         guard bounds.lowerBound < bounds.upperBound else { return bounds.lowerBound }
@@ -497,7 +502,7 @@ struct DropGate {
     private var lastTotal = 0
     private var started = false
 
-    /// Drops per delivered frame, smoothed.
+    /// Fraction of camera frames the pipeline lost, smoothed. In [0, 1].
     private(set) var rate: Double = 0
     private(set) var ceiling: Double = 1
 
@@ -507,8 +512,17 @@ struct DropGate {
         lastTotal = totalDropped
         started = true
 
+        // One smoothing step per *camera* frame — the `delta` the camera discarded, then the
+        // one it delivered — rather than one step per call. Stepping per delivered frame makes
+        // `rate` drops-per-delivered-frame, which is unbounded above and means a pipeline
+        // running at half rate reads 1.0 here but 0.5 in the offline port, so the same
+        // `dropSensitivity` throttles twice as hard on the phone as the eval says it does.
+        //
+        // Closed form for `delta` steps toward 1 followed by one step toward 0, which is
+        // exactly what the per-frame loop would compute.
         let f = min(max(policy.dropSmoothing, 0), 0.99)
-        rate = rate * f + Double(delta) * (1 - f)
+        let decay = Foundation.pow(f, Double(delta))
+        rate = (rate * decay + (1 - decay)) * f
 
         guard policy.dropsEnabled else {
             ceiling = 1

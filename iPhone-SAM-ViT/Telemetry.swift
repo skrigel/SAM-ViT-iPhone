@@ -22,17 +22,30 @@ struct RunConfig: Codable, Equatable, Hashable {
     /// Deterministic and human-readable. Swift's synthesized `hashValue` is seeded per
     /// launch, so it can't be used to join rows across runs.
     ///
-    /// Carries the swept policy axes — the signal set, the loop, α, and which control-plane
-    /// legs are live — because without them two policies land on the same `config_id` in
-    /// `runs.csv` and a `GROUP BY` silently averages them together.
+    /// Carries the swept policy axes — the signal set, the loop, α, the breakpoints and which
+    /// control-plane legs are live — because without them two policies land on the same
+    /// `config_id` in `runs.csv` and a `GROUP BY` silently averages them together.
+    ///
+    /// The rule is: every knob the chosen loop *reads* has to appear, and nothing else.
+    /// Omitting one collapses a sweep; stamping α onto a legacy run implies it was sensitive
+    /// to something that never touched it.
     var configID: String {
         var parts = [encoderModel, encoderUnits, decoderUnits, stride.label,
-                     motionSignals.label, "g\(motionParams.gain)", controller.policyLabel]
-        // Emit only the knobs the chosen policy actually reads — stamping α onto a legacy run
-        // would imply it was sensitive to something that never touched it.
-        if controller.usesDeviceState {
-            parts.append(controller.thermalEnabled ? "therm" : "notherm")
+                     motionSignals.label, "g\(motionParams.gain)", controller.policyLabel,
+                     "up\(controller.speedUp)-dn\(controller.slowDown)"]
+        // Each leg's own tuning, only when that leg is live. `policyLabel` already says
+        // *which* legs are on, so this adds how hard each one pulls, not whether it exists.
+        if controller.thermalEnabled {
+            parts.append("tc\(controller.ceilingSerious)-\(controller.ceilingCritical)")
         }
+        if controller.budgetEnabled {
+            parts.append("hr\(controller.budgetHeadroomMS)")
+        }
+        if controller.dropsEnabled {
+            parts.append("ds\(controller.dropSensitivity)")
+        }
+        // Only the sliding loop reads α; stamping it on a legacy run would imply a
+        // sensitivity that never existed.
         if !controller.usesLegacyStep {
             parts.append("w\(controller.motionWeight)")
         }
@@ -67,6 +80,10 @@ struct FrameRow: Sendable {
     var budgetCeilingHz: Double = .infinity
     var dropCeiling: Double = 1
     var dropRate: Double = 0
+    /// What the controller was actually clamped to after every leg. Compare against the
+    /// stride spec's own ceiling to see whether a leg bound — `encodeHzTarget` cannot answer
+    /// that, because it is clamped to this and so equals it exactly when a leg is working.
+    var boundsUpperHz: Double = .infinity
     var encodeHzTarget: Double = 0
     var encodeHzRealized: Double = 0
     var realizedStride: Double = 0
@@ -339,12 +356,16 @@ final class TelemetryLog: @unchecked Sendable {
         s.meanCPUPercent = cpu.isEmpty ? 0 : cpu.reduce(0, +) / Double(cpu.count)
 
         s.meanDemand = rows.isEmpty ? 0 : rows.reduce(0.0) { $0 + $1.demand } / Double(rows.count)
-        // Any leg binding, not just thermal: budget reports an absolute Hz rather than a
-        // fraction, so it counts when it lands under the rate the clock was actually asking for.
-        let throttled = rows.filter {
-            $0.thermalCeiling < 1 || $0.dropCeiling < 1
-                || ($0.budgetCeilingHz.isFinite && $0.budgetCeilingHz < $0.encodeHzTarget)
-        }.count
+        // A leg binds when it holds the ceiling below what the stride spec alone would have
+        // allowed — one comparison covering all three, since `boundsUpperHz` is already the
+        // most restrictive of them.
+        //
+        // The obvious formulations are both wrong. Against `encodeHzTarget`: the target is
+        // clamped to this ceiling, so they are equal exactly when a leg is working, and the
+        // test never fires. Against `dropCeiling < 1`: that is true for any nonzero drop rate,
+        // including rates far too small to move the rate off its bound.
+        let specUpper = config.stride.hzBounds(cameraHz: config.cameraHz).upperBound
+        let throttled = rows.filter { $0.boundsUpperHz < specUpper - 1e-6 }.count
         s.throttledFraction = rows.isEmpty ? 0 : Double(throttled) / Double(rows.count)
         return s
     }
@@ -368,11 +389,11 @@ final class TelemetryLog: @unchecked Sendable {
         "preprocess_ms", "encoder_ms", "decoder_ms", "maskbox_ms", "total_ms",
         "iou", "motion", "motion_ms", "motion_box", "motion_rot", "motion_vision",
         "demand", "thermal_ceiling", "thermal_applied",
-        "budget_ceiling_hz", "drop_ceiling", "drop_rate",
+        "budget_ceiling_hz", "drop_ceiling", "drop_rate", "bounds_upper_hz",
         "encode_hz_target", "encode_hz_realized", "realized_stride",
         "dropped", "fps",
         "thermal", "low_power", "mem_mb", "cpu_pct",
-        "stride", "motion_source", "policy", "encoder_model", "encoder_units", "decoder_units",
+        "stride", "motion_source", "policy", "motion_weight", "encoder_model", "encoder_units", "decoder_units",
         "camera_hz", "error"
     ].joined(separator: ",")
 
@@ -400,11 +421,13 @@ final class TelemetryLog: @unchecked Sendable {
             f(r.demand, 4), f(r.thermalCeiling, 3), r.thermalApplied,
             r.budgetCeilingHz.isFinite ? f(r.budgetCeilingHz, 2) : "",
             f(r.dropCeiling, 3), f(r.dropRate, 4),
+            r.boundsUpperHz.isFinite ? f(r.boundsUpperHz, 2) : "",
             f(r.encodeHzTarget), f(r.encodeHzRealized), f(r.realizedStride, 3),
             "\(r.dropped)", f(r.fps),
             r.device.thermalLabel, r.device.lowPowerMode ? "1" : "0",
             f(r.device.availableMemoryMB, 1), f(r.device.cpuPercent, 1),
             config.stride.label, config.motionSignals.label, config.controller.policyLabel,
+            f(config.controller.motionWeight, 2),
             escape(config.encoderModel), config.encoderUnits, config.decoderUnits,
             f(config.cameraHz, 1), escape(r.error ?? "")
         ].joined(separator: ",")

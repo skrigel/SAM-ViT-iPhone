@@ -109,9 +109,7 @@ struct ParamsView: View {
             }
             .navigationTitle("Params")
         }
-        .onAppear {
-            draft = model.motionParams
-        }
+        .onAppear { draft = model.motionParams }
     }
 
     private func slider(_ label: String, value: Binding<Double>,
@@ -131,8 +129,6 @@ struct ParamsView: View {
         guard draft != model.motionParams else { return }
         model.motionParams = draft
     }
-
-
 
     private var signalFooter: String {
         guard !model.motionSignals.isOff else {

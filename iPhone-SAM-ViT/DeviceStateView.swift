@@ -56,6 +56,7 @@ struct DeviceStateView: View {
         }
     }
 
+
     // MARK: Loop
 
     private var loopSection: some View {
@@ -172,11 +173,6 @@ struct DeviceStateView: View {
         }
     }
 
-    private func commit() {
-        guard policy != model.controller else { return }
-        model.controller = policy
-    }
-
     private var loopFooter: String {
         switch policy.loop {
         case .legacy:
@@ -193,6 +189,12 @@ struct DeviceStateView: View {
             """
         }
     }
+
+    private func commit() {
+        guard policy != model.controller else { return }
+        model.controller = policy
+    }
+
 }
 
 #Preview {

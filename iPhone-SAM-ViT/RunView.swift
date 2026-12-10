@@ -505,6 +505,7 @@ final class RunModel {
         row.budgetCeilingHz = result.budgetCeilingHz
         row.dropCeiling = result.dropCeiling
         row.dropRate = result.dropRate
+        row.boundsUpperHz = result.boundsUpperHz
         row.encodeHzTarget = result.encodeHzTarget
         row.encodeHzRealized = result.encodeHzRealized
         row.realizedStride = result.realizedStride

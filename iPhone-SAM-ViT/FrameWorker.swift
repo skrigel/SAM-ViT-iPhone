@@ -57,6 +57,11 @@ struct FrameResult: @unchecked Sendable {
     /// Fraction of the fastest rate the drop gate allowed, and the rate it saw.
     let dropCeiling: Double
     let dropRate: Double
+    /// Ceiling the controller was actually clamped to this frame, after every leg. Logged
+    /// rather than reconstructed, because "did a leg bind?" cannot be answered from
+    /// `encodeHzTarget`: the target is clamped to this, so the two are *equal* exactly when
+    /// a leg is working. `.infinity` on frames with no controller (no prompt, frame bank).
+    let boundsUpperHz: Double
 }
 
 /// Runs on the camera's frame queue, one frame at a time.
@@ -109,6 +114,10 @@ final class FrameWorker: @unchecked Sendable {
     private var forceNextEncode = true         // guarded by lock
     private var pendingDetector: MotionDetector?   // guarded by lock; swapped in on the frame queue
     private var resetMotion = true                 // guarded by lock; set by setPrompt
+    /// Guarded by lock; set by `configure` only. Separate from `forceNextEncode`, which a new
+    /// prompt also sets: redrawing a box should not throw away a thermal ratchet or a latency
+    /// EMA that is still describing the device correctly.
+    private var resetGates = true
 
     // Frame-queue only: `process` is serial, so these need no lock.
     // Motion prediction. Times are when the image behind a box was captured: with a reused
@@ -131,6 +140,8 @@ final class FrameWorker: @unchecked Sendable {
     private var lastIoU: Float?
     /// When the controller last stepped, so the step is scaled by one frame of elapsed time.
     private var lastStep: CFTimeInterval = 0
+    /// This frame's clamped ceiling, for telemetry. See `FrameResult.boundsUpperHz`.
+    private var boundsUpperHz: Double = .infinity
 
     /// Guarded by lock: swept from the main actor, read on the frame queue.
     private var controller = StrideController()
@@ -178,6 +189,9 @@ final class FrameWorker: @unchecked Sendable {
             self.cameraHz = cameraHz
             self.controller = controller
             self.forceNextEncode = true
+            // A policy change invalidates every leg's accumulated state: carrying the previous
+            // config's EMAs and ratchet into the next one contaminates the start of an A/B.
+            self.resetGates = true
             // Built here but started/stopped on the frame queue, so the old detector is never
             // torn down while `process` is mid-read of it.
             if let replacement { self.pendingDetector = replacement }
@@ -187,10 +201,12 @@ final class FrameWorker: @unchecked Sendable {
     private func process(_ buffer: CVPixelBuffer) {
         let frameStart = CACurrentMediaTime()
         let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
-        let (current, drops, spec, cameraHz, policy, forced) = lock.withLock {
+        let (current, drops, spec, cameraHz, policy, forced, clearGates) = lock.withLock {
             let f = forceNextEncode
+            let g = resetGates
             forceNextEncode = false
-            return (prompt, dropped, self.spec, self.cameraHz, self.controller, f)
+            resetGates = false
+            return (prompt, dropped, self.spec, self.cameraHz, self.controller, f, g)
         }
 
         // Swap detectors here rather than in `configure`, so the outgoing one is never
@@ -201,13 +217,17 @@ final class FrameWorker: @unchecked Sendable {
             detector.start()
         }
 
-        if clock.cameraHz != cameraHz {
+        let rateChanged = clock.cameraHz != cameraHz
+        if rateChanged {
             clock.cameraHz = cameraHz
             clock.setTarget(hz: spec.initialHz(cameraHz: cameraHz))
             clock.reset()
+        }
+        if clearGates || rateChanged {
             thermalGate.reset()
             budgetGate.reset()
             dropGate.reset()
+            boundsUpperHz = .infinity
         }
         if forced {
             clock.setTarget(hz: spec.initialHz(cameraHz: cameraHz))
@@ -217,6 +237,7 @@ final class FrameWorker: @unchecked Sendable {
 
         guard let current else {
             // No prompt yet: nothing to track, and the clock shouldn't start ticking.
+            boundsUpperHz = .infinity   // no controller ran; don't report the last prompt's ceiling
             publish?(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
                             drops: drops, spec: spec, motion: 0, motionMS: 0, demand: 0,
                             start: frameStart, error: nil))
@@ -264,6 +285,7 @@ final class FrameWorker: @unchecked Sendable {
             } else {
                 bounds = specBounds
             }
+            boundsUpperHz = bounds.upperBound
 
             let dt = lastStep > 0 ? min(now - lastStep, 0.25) : 1 / max(cameraHz, 1)
             lastStep = now
@@ -323,6 +345,10 @@ final class FrameWorker: @unchecked Sendable {
                 try segmenter.decode(box: sent)
             }
             var base = current            // the prompt this frame started from (compare-and-set token)
+            // Every decode this frame cost, which is not the same as `decoded`'s own cost: a
+            // re-id retry runs the decoder a second time and the budget leg has to be charged
+            // for both, whether or not the retry is the one that ends up being kept.
+            var decodeCostMS = decoded.decoderMS + decoded.maskBoxMS
 
             // Re-identification: does the mask still look like the object we started with?
             var appearanceOK = true
@@ -339,6 +365,7 @@ final class FrameWorker: @unchecked Sendable {
                         let retry = try Signposts.frames.withIntervalSignpost(Signposts.decodeName) {
                             try segmenter.decode(box: candidate)
                         }
+                        decodeCostMS += retry.decoderMS + retry.maskBoxMS
                         if looksLikeObject(retry.fingerprint),
                            lock.withLock({ () -> Bool in
                                guard prompt == current else { return false }
@@ -426,7 +453,7 @@ final class FrameWorker: @unchecked Sendable {
             // start of the next, the same one-frame lag the IoU signal carries.
             budgetGate.observe(
                 encodeMS: timing.map { $0.preprocessMS + $0.encoderMS },
-                decodeMS: decoded.decoderMS + decoded.maskBoxMS,
+                decodeMS: decodeCostMS,
                 policy: policy
             )
 
@@ -459,7 +486,8 @@ final class FrameWorker: @unchecked Sendable {
                 strideLabel: "frame bank", encodeHzTarget: clock.cameraHz, encodeHzRealized: 0, realizedStride: 1,
                 motionSource: detector.sourceLabel, motion: 0, motionMS: 0, motionDetail: MotionDetail(),
                 demand: 0, thermalCeiling: 1, thermalApplied: "nominal",
-                budgetCeilingHz: .infinity, dropCeiling: 1, dropRate: 0))
+                budgetCeilingHz: .infinity, dropCeiling: 1, dropRate: 0,
+                boundsUpperHz: .infinity))
         } catch {
             publish?(result(size: size, mask: nil, encoded: false, timing: nil, decoded: nil,
                             drops: drops, spec: spec, motion: 0, motionMS: 0, demand: 0,
@@ -503,7 +531,8 @@ final class FrameWorker: @unchecked Sendable {
             motionDetail: detector.detail, demand: demand,
             thermalCeiling: thermalGate.ceiling, thermalApplied: Self.label(thermalGate.applied),
             budgetCeilingHz: budgetGate.ceilingHz,
-            dropCeiling: dropGate.ceiling, dropRate: dropGate.rate
+            dropCeiling: dropGate.ceiling, dropRate: dropGate.rate,
+            boundsUpperHz: boundsUpperHz
         )
     }
 
