@@ -1,0 +1,339 @@
+\begin{abstract}
+We implemented real-time video segmentation on an iPhone that dynamically adjusts
+its computation based on the phone’s condition. We produce a segmentation mask for each frame of a live camera stream. The user prompts once
+by tapping or tracing a box to indicate what objects they would like to track~\cite{kirillov2023sam}.
+
+Our deployment target is the iPhone 17 Pro’s A19 chip~\cite{apple2025iphone17pro} and we used the EfficientViT-
+SAM-L0 checkpoint~\cite{zhang2024efficientvitsam} for our model, splitting it into an image encoder and mask
+decoder~\cite{kirillov2023sam}. We investigated both model-level and dynamic application-level optimizations
+in response to phone state and model resource usage during sustained inference load.
+\end{abstract}
+
+\section{Background and Motivation}
+
+Video segmentation on smartphones enables a variety of use cases, such as video editing,
+background blurring in video calls, form-tracking in fitness apps, or automatic subject
+tracking during video capture. On-device processing removes the need to send data to the
+cloud, cutting down latency, and enhancing privacy and security~\cite{zhou2019edge}. However, it introduces
+significant tradeoffs between the model’s accuracy, latency and power usage~\cite{zhou2019edge}.
+
+An iPhone 17 Pro has a reported 12 GB of unified memory shared between a 6-core CPU, a 6-core GPU, and a 16-core Neural Engine
+(ANE)~\cite{apple2025iphone17pro}~\cite{macrumors2025iphone17ram}, with a memory bandwidth around 70 GB/s~\cite{notebookcheck2025a19pro}. A model deployed on a phone
+is forced to share resources with other processes, including the camera driver, causing
+unpredictable shifts in available memory, compute and bandwidth~\cite{xu2020approxdet}. This has implications
+on the implementation of the SAM model in terms of peak memory usage, model size,
+and performance adaptation. A custom SAM model, designed around the specific set of
+constraints, has the potential to outperform existing methods in terms of latency and
+power-efficiency.
+
+\section{System Overview and Methodology}
+We deployed EfficientViT-SAM on the iPhone 17 Pro as a streaming segmentation model~\cite{zhang2024efficientvitsam}.
+
+Core Contributions:
+\begin{itemize}
+  \item Apple’s inference engine opens the door to further development. Converted Efficient VitT-SAM-L0 from Pytorch to CoreML
+  \item Energy efficiency improves when running on the ANE. To run the model on the Neural Engine (ANE), converted to FP16 and developed further modifications to recover accuracy
+  \item Application-level choices can enhance power efficiency. Implemented app-level adaptive video tracking that adjusts encoder execution frequency
+  \item Implementing frame bank memory attention improves object tracking
+\end{itemize}
+
+\section{ANE Compatible Encoder}
+The iPhone 17 Pro is equipped with three types of processing units: the GPU, CPU and the Apple Neural Engine (ANE), which share a unified 12GB of memory. In our app, the GPU renders the camera preview and the UI, as well as running the models, and the ANE only runs the model. Apple's reporting and our own measurements have also shown it is more energy efficient (Figure~\ref{fig:energy}). Our app stood to gain a lot from using the ANE.
+
+The iPhone 17 Pro cannot natively run PyTorch, requiring conversion to an iPhone-compatible format, such as Core ML. Coremltools~\cite{coremltools_pytorch} traces a PyTorch model's forward method to convert it to a sequence of Core ML operations. As part of this, it runs a few optimization passes to fuse function sequences into operations with optimized implementations. We used these tools to convert EfficientViT-SAM. When this first version was run on a Mac with an M5 Pro chip, model outputs agreed with the PyTorch model's outputs and achieved 83.56 mIoU on 500 images from the COCO dataset~\cite{lin2014coco} when run on the GPU and CPU (for iPhone results, see Figure~\ref{fig:iphone-accuracy}). However, the accuracy was significantly lower when the model was run on the ANE, at 50.2 mIoU.
+
+
+\begin{figure} 
+\centering
+\includegraphics[width=\textwidth]{figures/fig05_B.png}
+\caption{Encoder accuracy by compute unit on the iPhone 17 Pro. Left: mIoU against ground truth; right: agreement with PyTorch FP32 (mask IoU). 61 objects from the first frames of DAVIS 2017 val, box prompts, decoder on the GPU. "Stock" is the app's original Core ML export; "GELU + LiteMLA fix" is the ANE-compatible encoder, which also includes the linear-op resize.}\label{fig:iphone-accuracy}
+\end{figure}
+
+We identified 3 sources of error: 1) imprecise GELUs, 2) matrix multiply miscompilation, 3) FP16 subnormal flush-to-zero behavior.
+
+The ANE only performs operations in FP16 and flushes subnormal values to 0. This causes issues in the EfficientViT~\cite{cai2023efficientvit} modules in stages 4 and 5 of the encoder. The linear attention formula reduces to the following fraction: $\mathrm{out}_t = V K^\top q_t \,/\, \mathbf{1}^\top K^\top q_t$. In one example, the numerator of this fraction was 1.3e6, which overflowed in FP16. In another example, the denominator was 6e-5, which flushed to 0, and produced activations with a cosine similarity of only 0.62 compared to the PyTorch implementation. To fix it, we added padding to the sum in the numerator, downscaled the sum in the denominator and applied the appropriate corrections to make the formulas mathematically equivalent.
+
+The GELU activation~\cite{hendrycks2016gelu} is used in all of EfficientViT-SAM's MBConv blocks~\cite{sandler2018mobilenetv2}. We discovered that the ANE's GELU implementation is far from exact, with errors of up to 6.2e-3 compared to the same computation in PyTorch. In stage 4, the error is propagated through the following convolution, where the folded BatchNorm gain reaches 321x. A channel with such a gain carries a signal only about 0.003 wide before normalization, the same order as the GELU error. After the gain, the error can therefore be comparable to the normalized signal itself. To correct this, we replaced the GELU functions in stages 4 and 5 in the PyTorch model with a formula using operations the ANE calculates to a higher degree of accuracy:
+
+\[
+\mathrm{gelu}(x) = \frac{x}{1 + \exp(-2u(x))} = \mathrm{relu}(x) - \frac{|x|}{1 + \exp(2u(|x|))}
+\]
+where $u(x) = \sqrt{2/\pi}\cdot(x + 0.044715x^3)$
+
+After this, the error of the operation decreased to 1.0e-3 for values with the maximum error. The end-to-end cosine became 0.9985, with 83.46 mIoU on the ANE (Table~\ref{tab:gelu-error}).
+
+Another source of error was the add-and-rescale operation after stage 5 of the encoder, specifically in the bicubic upsampling of the stage 4 and 5 outputs. After fixing the GELUs, the model's IoU is 22.1, compared to 83.46 on the GPU. We placed taps in the later stages of the network and discovered that the ANE's cosine similarity dropped to 0.195. However, when we put the tap right after the scaling operation, the error disappeared. This led us to believe that it was caused by the ANE's compiler optimizations. After rewriting the scaling operation as two calls to a linear layer, the error disappeared.
+
+\section{Adaptive Runtime Policies}
+
+Summary of key findings:
+\begin{itemize}
+  \item Higher encoder stride improves throughput, but sacrifices segmentation quality: Moving from stride 1-4 increases throughput from 26.2 to 29.6 FPS while dropping J\&F from 59.5 to 41.4
+  \item Adaptive scheduling offers a better accuracy-throughput tradeoff: It achieves a 53.1 J\&F at 27 FPS while outperforming fixed stride 2 (51.7 J\&F) with a realized stride of \textasciitilde{}1.4
+\end{itemize}
+
+\subsection{Design Motivation}
+
+Model profiling showed the encoder dominates the compute. At 512×512 resolution, the image encoder is 69.7 GFLOPs against 3.6 GFLOPs for the prompt decoder, a 19.2:1 ratio measured from the compiled Core ML programs. Every adaptive mechanism in this section therefore targets how often the encoder runs, leaving the decoder on every frame. The goal of the adaptive policy is to avoid computation based on application-level conditions and model confidence as a means of conserving compute.
+
+At each step, our runtime controller can choose whether to re-encode, or reuse a previous frame. We will define the term stride to denote how often the encoder runs. A stride of 2, for example, means the encoder runs on every second camera frame, with the frames in between decoded against the cached embedding. The tradeoff of this approach is the cost of embedding staleness in terms of accuracy.
+
+\subsection{Implementation}
+
+We built an adaptive runtime controller in our Swift application to select stride at runtime. We also built a line-by-line Python port of it so the same policy can be scored on DAVIS 2017 benchmark~\cite{ponttuset2017davis}, 30 videos with hand-drawn per-frame masks, and then ran the identical policy on an iPhone 17 Pro. We verified agreement on a three-video subset, and found the app and the Python port both score 64.0 J\&F,.
+
+Our controller maintains an encoding deadline that tracks the earliest time the encoding is allowed to run next. We prefer this approach rather than encoding exactly after N frames, as variation in application conditions can make it advantageous to discard frames in particular contexts. We configured the camera to discard any frame that arrives while the pipeline is still busy, rather than queue it. Queuing would trade latency for throughput, which would cause the mask on screen to fall further behind the camera input the longer the app ran. This means that a rule like "encode every 2nd frame we receive" would present different behaviors under light when compared to heavy load, wherein frames are dropped at a higher rate.
+
+\begin{figure} 
+\centering
+\includegraphics[width=0.66\textwidth]{figures/fig_6x.png}
+\caption{Base application without controller (left), and architecture for adaptive controller (right).}\label{fig:controller}
+\end{figure}
+
+Because the deadline holds a continuous rate rather than an integer, an adaptive run can settle between the fixed strides, and we find that ours operates at an effective stride of 1.35 on averages. This decouples the policy from frame delivery, and allows the achieved rate to degrade smoothly toward the frequency target instead of drifting arbitrarily.
+
+\subsection{Controller Feedback Mechanism}
+Our adaptive controller adjusts the encoding rate multiplicatively each frame rather than picking a stride directly. Two input signals estimate how much work is currently needed:
+
+\begin{enumerate}
+  \item How far the box moved. We measure the tracked box's displacement between frames, as a fraction of its own diagonal so it is scale-invariant.
+  \item Decoder confidence: The decoder emits a predicted IoU alongside each mask, as an estimate of how accurate the map is. A falling value acts as evidence of staleness in cached embedding.
+\end{enumerate}
+
+Both signals are already calculated as part of the segmentation pipeline and can thus be implemented without adding any latency to the critical path.
+
+Each signal is mapped into a continuous [0,1] range. Motion ranges between still (0.005 of a box diagonal per frame) and as fast as the controller can usefully react to (around 0.05). Predicted IoU maps between healthy (0.85) and unhealthy (0.5). We refer to these as $m$ and $q$. 
+
+The weighted average demand formula is: $d = \alpha m + (1 - \alpha) q$. At $\alpha = 1$, the predictive motion signal defines demand. At $\alpha = 0$, model confidence determines work. We choose $\alpha = 0.5$ for our experiments.
+
+We scale the encoding rate up and down by converting demand into a step applied once per frame. Demand is scaled to a single signed value that determines whether to scale up or down $ s = 2d - 1 \in [-1, +1] $. $s > 0$ means speed up, $s < 0$ means decay, $s = 0$ means hold the rate. The rate shifts multiplicatively in response to this feedback: 
+\[
+n = |s| \cdot \Delta t \cdot f_{\mathrm{ref}}
+\]
+
+\[ f \leftarrow f \cdot g^{n}, \quad g = 1.35 \text{ if } s > 0, \quad g = 0.97 \text{ otherwise} \]
+
+The results are limited to configured encoding rate bounds. Here, $\Delta t$ is the wall-clock time since the last controller call, and $f_{\mathrm{ref}} = \SI{30}{\hertz}$ as a normalizing constant that does not vary with camera rate. The step magnitude is proportional to $g^{n}$.
+
+We choose $g = 1.35$ and $g = 0.97$ when increasing and decreasing encoding frequency, respectively to react more aggressively to staleness. When an embedding degrades, its effect is immediate, whereas over-encoding too aggressively only wastes energy.
+
+\begin{table}
+\centering\small
+\caption{Encoder runs and J\&F by stride and policy}\label{tab:stride}
+\begin{tabular}{lll}
+\toprule
+stride & encoder runs per frame & J\&F \\
+\midrule
+1 & 1.000 & 59.9 \\
+2 & 0.503 & 51.7 \\
+4 & 0.255 & 41.1 \\
+adaptive 1–4 & 0.741 & 53.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In the offline experiments, adaptive policy runs the encoder on 74\% as many frames as stride 1 (0.741 vs 1.000 runs per frame), a 26\% saving, for 6.8 J\&F (53.1 vs 58.9; Table~\ref{tab:stride}).
+
+\subsection{Device-state ceilings}
+
+We also implemented mechanisms for lowering encoder rate under strain based on the below conditions:
+\begin{enumerate}
+  \item Heat: The operating system reports a coarse thermal level (nominal / fair / serious / critical)~\cite{apple_thermalstate}. We lower the ceiling the instant the phone gets hotter, but only lifts after the cooler state has held for 10 seconds.
+  \item Dropped frames. The rate at which the camera is discarding frames is the most direct evidence of over-subscription available.
+\end{enumerate}
+
+These act as ceilings on the allowed rate, and are thus used to reduce work under strain. Table~\ref{tab:frames} shows results from experiments run offline under sustained load at 24 fps.
+
+\begin{table}
+\centering\small
+\caption{GFLOPS, frame drop \%, and encoder runs by application-level ceilings.}\label{tab:frames}
+\begin{tabular}{llll}
+\toprule
+Ceilings & enc runs/frame & GFLOPs/frame & frames dropped \\
+\midrule
+none & 0.627 & 47.3 & 21.1\% \\
+thermal & 0.424 & 33.2 & 17.1\% \\
+drops & 0.585 & 44.4 & 21.1\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The frame drops ceiling saves encoder runs but recovers no frames. We expect this is because the decoder runs on every camera frame whatever the stride does, and at 24 fps it alone claims 216 ms of every second. Trimming a few percent of encoder runs therefore rarely changes whether a frame arrives while the pipeline is busy. Only the thermal ceiling cuts enough to matter, removing 32\% of encoder work and bringing drops from 21.1\% to 17.1\%.
+
+\subsection{On-device efficiency/accuracy under normal conditions}
+
+\begin{figure} 
+\centering
+\includegraphics[width=\textwidth]{figures/fig07_x.png}
+\caption{Stride policies on the iPhone 17 Pro.Top left: realized stride measured on the phone against the same policy scored offline on DAVIS. Top right: median encoder latency per run, bar = p10–p90. Bottom left: frames actually delivered per second against the 30 Hz camera. Bottom right: milliseconds of compute per second of video, split by stage.}\label{fig:stride-policies}
+\end{figure}
+
+The adaptive policy reaches higher accuracy than either fixed stride that skips frames: 53.1 J\&F, against 51.7 for stride 2 and 41.4 for stride 4 (Figure~\ref{fig:stride-policies}). The gain over stride 2 is not free, however, as it improves by 1.4 J\&F by using 30\% more compute (915 vs 704 ms per second of video). It still significantly reduces computation compared to encoding every frame. On the phone, the adaptive policy issues 21.4 encoder runs/s against 26.2 for fixed stride, which is 18\% fewer compute from the encoder.
+
+\section{Memory Attention for Video Tracking}
+EfficientViT-SAM segments each frame independently. To follow an object through video, our tracker without memory prompts each frame with the box of the previous mask, which we call box propagation. This works okay while the object moves smoothly, but is still very noisy: on DAVIS 2017~\cite{ponttuset2017davis} box propagation loses the object in 40\% of frames. We adapt EfficientViT-SAM to video by adding a frame bank, a memory of past predictions that each new frame attends to~\cite{oh2019stm}, following SAM 2~\cite{ravi2025sam2} and EdgeTAM~\cite{zhou2025edgetam}. We find three things:
+\begin{itemize}
+  \item \textbf{Memory fixes tracking.} Starting from a box, J\&F rises from 58.9 with box propagation to 77.2, and the share of frames where the object is lost halves, from 40\% to 20\%.
+  \item \textbf{The full tracker is too slow for a phone.} It takes 91 ms per frame on an iPhone 17 Pro (11 fps), below the roughly 16 fps at which lag becomes noticeable to the human eye, and at the camera's real rate its accuracy falls from 70.0 to 39.9.
+  \item \textbf{Cheaper memory attention keeps most of the gain.} Slimmer adapters and pruned, sparse or pooled memory attention cut the time per frame from 88 ms to 44 ms for at most 4.5 J\&F, and these variants still beat box propagation by 13 to 19 J\&F.
+\end{itemize}
+\subsection{Bounding Box}
+SAM has no memory between frames, so our tracker keeps only a bounding box. On each frame, the decoder segments what’s inside our box and the bounding box of the resulting mask grown by 2\% becomes the next frame. We evaluated DAVIS 2017 val, starting from the box around each object in the first frame, using the same models and rules as the app. Plain box propagation scores 49.4 J\&F and loses the object in 52\% of frames. The main problem is that the box lags behind a moving object. Making the box bigger did not help: a 10\% margin dropped J\&F to 37.8, because a loose box includes background and SAM segments part of it, which grows the box further on the next frame. The 2\% margin was the best setting; with no margin, the box can only shrink.
+We added two changes (Table~\ref{tab:tracker}):
+\begin{itemize}
+  \item \textbf{Motion prediction}: Before each frame, we shift the box by the object's recent velocity, so it sits where the object is going. The velocity is smoothed over frames and reduced when tracking fails. This raised J\&F to 56.0.
+  \item \textbf{Re-identification}: On the first frame we store the average encoder feature inside the object's mask. On each later frame we compare the new mask's average feature to it, and reject the mask if the cosine similarity is below 0.8. After three rejections in a row, we search the whole 64×64 feature map for the best match and re-prompt there. This raised J\&F to 58.9.
+\end{itemize}
+\begin{table}[h]
+\centering\small
+\caption{Box-propagation tracker without memory on DAVIS 2017 val, starting from the box around each object in the first frame. Each row adds one change to the row above. Frames lost is the share of frames where the object is lost.}\label{tab:tracker}
+\begin{tabular}{lll}
+\toprule
+\textbf{Tracker} & \textbf{J\&F} & \textbf{Frames lost} \\
+\midrule
+Box propagation & 49.4 & 52\% \\
++ motion prediction & 56.0 & 44\% \\
++ re-identification & 58.9 & 40\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The Frame Bank}
+The frozen EfficientViT-SAM-L0 encoder turns each 512×512 frame into a 64×64 grid of 256-dimensional tokens plus two higher-resolution maps, and three small trained adapters (0.89M parameters) map these into the feature pyramid EdgeTAM expects (Figure~\ref{fig:frame-bank}). L0 at 512 and EdgeTAM’s encoder at 1024 both produce a 64×64 grid, so EdgeTAM’s memory modules are reused unchanged. Each frame then passes through four modules:
+\begin{itemize}
+  \item \textbf{Memory attention} (2 layers, width 256, one head): self-attention over the frame’s 4096 tokens with rotary position encodings~\cite{su2024roformer}, cross-attention from those tokens to the frame bank, then an MLP.
+  \item \textbf{Mask decoder} (from SAM 2): outputs the mask, an object pointer (its 256-dimensional output token) and an object-presence score. The user’s box or click enters only on the first frame.
+  \item \textbf{Memory encoder.} It fuses the frame's features with the predicted mask into a 64×64×64 map.
+  \item \textbf{Spatial perceiver} (frozen from EdgeTAM~\cite{zhou2025edgetam}): compresses that map to 512 tokens, 256 global and 256 tied to local windows.
+\end{itemize}
+\textbf{What the frame bank holds.} The prompt frame always kept the 6 most recent frames (512 tokens each) and the object pointers of the last 16 frames (4 tokens each): 3,648 tokens of 64 dimensions, with position and frame-age encodings. The newest frame replaces the oldest recent slot. In int8 the bank takes 1.8 MB for 3 objects at no accuracy cost (78.4 vs. 78.1 J\&F). Still images skip memory, so photo accuracy is unchanged (80.5 box / 58.9 one-click mIoU on COCO).
+
+
+\textbf{Training.} EfficientViTSAM-L0 stays frozen. There are two stages of training: first is to train the adapters to match EdgeTAM's image-encoder features on about 100k SA-1B images~\cite{kirillov2023sam}. The second stage is finetuning: everything but the original EfficientViTSAM-L0 is fine-tuned on 8-frame clips from SA-V~\cite{ravi2025sam2} and DAVIS 2017 train set with a focal~\cite{lin2017focal} + dice~\cite{milletari2016vnet} mask loss. The compressed attention variants below also use a round of finetuning stage to recover accuracy.
+\begin{figure} 
+\centering
+\includegraphics[width=\textwidth]{figures/fig08_7_1.png}
+\caption{The frame-bank tracker. Pink: attention; Green: convolution and MLP. Dots: frozen EfficientViT-SAM-L0 and EdgeTAM weights, or trained by us (the full tracker; the compressed variants also fine-tune the EdgeTAM parts).}\label{fig:frame-bank}
+\end{figure}
+
+\subsection{Frame Bank Beats Box Propagation}
+\textbf{Metric and protocols.} We report J\&F on DAVIS 2017~\cite{ponttuset2017davis} (30 videos, 61 objects). J is the IoU between the predicted and true mask, F is the F-score between the predicted and true contours, and J\&F is their mean over frames and objects. We use two starting conditions: first-frame mask, the standard benchmark, where frame 0 gets the true mask; and box start, as in live use, where frame 0 gets the box around the object and each object is tracked on its own.
+
+\textbf{Results.} Under box start, memory raises J\&F from 58.9 for box propagation with motion prediction and re-identification to 77.2, and from 49.4 for box propagation (Figure~\ref{fig:pareto}, right). The object is lost (IoU < 0.5) in 20\% of frames instead of 40\%. These heuristics do not help memory: re-identification is neutral (−0.8), and prompting with the motion-predicted box costs 6.8 J\&F because the box drags the tracker toward where the box drifted. The gain depends on reusing SAM 2's decoder: attaching memory to L0's own decoder reaches only 60.6 (62.9 fine-tuned), since SAM 2 trains its decoder together with memory. We remain behind EdgeTAM (86.1), whose encoder is trained jointly with its memory.
+\begin{figure} 
+\centering
+\includegraphics[width=\textwidth]{figures/fig10_7_3.png}
+\caption{Accuracy vs. Mac latency, starting from the first-frame mask (left) or a box (right). Filled points: Pareto front. Grey: no memory, evaluated with box start.}\label{fig:pareto}
+\end{figure}
+
+\subsection{Full Memory Attention Is Too Slow for a Phone}
+On an iPhone 17 Pro the full tracker takes 91 ms per frame (11 fps), below the roughly 16 fps at which the mask visibly lags the object; the L0 encoder alone takes 15.7 ms. On a Mac (Core ML FP16, M1 Pro GPU) it takes 88 ms against 31 ms for box propagation, mostly in the encoder and memory attention (top bar of Figure~\ref{fig:time-per-stage}).
+The accuracy above assumes every frame is processed. Figure~\ref{fig:realtime-replay} replays DAVIS in real time at 24 fps: a frame’s mask appears only once it is computed, and frames that arrive meanwhile are skipped. At equal latency memory stays 9 to 10 J\&F ahead, but on the iPhone the no-memory tracker keeps up (38 ms, 52.9) while memory (91 ms) sees only every third frame and drops to 39.9. Most of the loss is the stale mask on skipped frames: without latency, the frames memory processes at every third frame still score 75.7. Memory only pays off if the tracker keeps up, which motivates making it cheaper.
+\begin{figure} 
+\centering
+\includegraphics[width=\textwidth]{figures/fig09_7_2.png}
+\caption{Time per frame by stage, Core ML FP16 on a Mac (M1 Pro GPU). Slim adapters halve the encoder; the variants cut memory attention from 26 to 4 ms.}\label{fig:time-per-stage}
+\end{figure}
+
+\begin{figure} 
+\centering
+\includegraphics[width=\textwidth]{figures/fig11_7_4.png}
+\caption{Real-time replay at 24 fps (DAVIS 2017 val, box start): frames that arrive while the tracker is busy are skipped. Large dots: each tracker at its measured iPhone 17 Pro speed. Small dots: compressed variants, estimated with M1 Mac.}\label{fig:realtime-replay}
+\end{figure}
+
+\subsection{Cheaper Memory Attention}
+Dense memory attention scores each of the 4096 current tokens against all 4096 tokens in self-attention and all 3,648 bank tokens in cross-attention, in both layers. We first shrink the encoder side, then try four ways to cut attention (Figure~\ref{fig:time-per-stage}). All variants undergo a second stage of fine tuning.
+\begin{itemize}
+  \item \textbf{Slim adapters.} The original adapters run a 256-channel block on the 256×256 map (about 18 GFLOPs). The slim adapters output the two high-resolution levels directly in the 32 and 64 channels the decoder consumes (0.36M parameters, about 0.6 GFLOPs), halving encoder time (47 → 26 ms). Memory attention is then the largest stage we control.
+  \item \textbf{Pruning to one layer.} Keeping only the first memory-attention layer halves its time (26 → 14 ms).
+  \item \textbf{Sparse self-attention with an attention sink.} Each query attends to its 8×8 window, to 16 global tokens from 4×4 average pooling, and to one learned sink token~\cite{xiao2024attentionsinks}: 81 keys instead of 4096. It reuses the pretrained projections and rotary encodings; cross-attention to the bank stays dense (14 → 10 ms).
+  \item \textbf{Pooled queries.} The 64×64 current tokens are average-pooled to 32×32 before memory attention and the output is upsampled back, which cuts the queries of both self- and cross-attention by 4× (14 → 4 ms).
+  \item \textbf{Linear attention.} EfficientViT's ReLU linear attention~\cite{cai2023efficientvit} replaces softmax in both layers, so the cost grows linearly in the number of tokens (26 → 9 ms). It was trained with the original adapters, so its total still includes the 47 ms encoder.
+\end{itemize}
+\textbf{The Pareto front.} From the first-frame mask the front is full, slim, 1-layer sparse and 1-layer pooled (Figure~\ref{fig:pareto}, left): halving the time costs 4.5 J\&F. From a box, slim beats the full model outright, and every compressed tracker beats box propagation by 13 to 19 J\&F. Sparse saves only 4 ms over the dense 1-layer model because cross-attention to the bank and the MLP, which windowing does not touch, remain. Pooling is fastest, but every output is upsampled from a 32×32 grid, which breaks up mask boundaries (Figure~\ref{fig:variants}). Linear attention is as fast as sparse but loses 8.3 J\&F to softmax. At camera rate the compressed trackers would see every second frame instead of every third (Figure~\ref{fig:realtime-replay}): an estimated 46 to 48 J\&F, up from 39.9 but still below the no-memory tracker’s 52.9.
+\subsection{Swift Deployment and Runtime Validation}
+
+We built a separate FP32 Core ML implementation of the frame-bank tracker in Swift, exporting and bundling six model components. The runtime matches the Python reference’s preprocessing, memory ordering, eviction rules, temporal positions, and cache rounding. Session checks discard stale results after clearing or reselecting an object. Motion prediction and box feedback are disabled in frame-bank mode.
+
+On an 18-frame clip, the Swift implementation running on a Mac CPU achieved mean mask IoU of 0.999983 against the Python reference, with a minimum of 0.999931. Resetting and replaying the first frame reproduced its output exactly. These are implementation checks, not ground-truth accuracy measurements.
+
+We profiled a Release build on an iPhone 15 Pro, allowing CPU/GPU execution for the encoder and memory attention and keeping the remaining components on CPU. Each optimization was tested using the same 18-frame clip and initial box, with a warm-up followed by A–B–B–A passes and a bank reset before each pass.
+
+Optimizing the bicubic resize loops reduced mean preprocessing time from 35.66 to 20.03 ms and total processing time from 305.05 to 290.66 ms. The final baseline pass entered the fair thermal state, so the pooled timing difference is approximate. With optimized resizing enabled, a separate trial of direct normalization into the Core ML input buffer reduced preprocessing from 18.80 to 17.33 ms; thermal state remained nominal throughout. Both changes preserved identical output masks on the replay.
+
+With both changes enabled, a live recording completed 120 updates without errors at 2.89 updates/s, with median processing time of 335.84 ms. These measurements describe a separate FP32 build on the iPhone 15 Pro and are not directly comparable to the iPhone 17 Pro results above. The short replay establishes output agreement on the tested clip; it does not establish broader tracking accuracy or energy savings.
+
+\section*{Group Member Contribution}
+\begin{itemize}
+  \item Emira:
+\begin{itemize}
+  \item Creating an ANE-friendly version of the encoder
+  \item Distilling efficientViT into an encoder with ReLUs instead of GeLUs
+\end{itemize}
+  \item Sasha
+\begin{itemize}
+  \item Developed swift application and implemented adaptive application-level controller
+  \item Ran stride experiments, adding thermal/dropped frames/latency signals
+  \item Added OS signposts and telemetry for fine-grained profiling of compute time, energy, and runtime placement across compute units
+  \item Original bounding box implementation, also tested tracking via apple vision
+\end{itemize}
+  \item Rachel
+\begin{itemize}
+  \item Swift frame-bank integration and validation
+  \item iPhone profiling, replay tests, and preprocessing optimizations
+\end{itemize}
+  \item Keta
+\begin{itemize}
+  \item DAVIS tracking evaluation, motion prediction and re-identification
+  \item Stride experiments and on-device accuracy and energy measurements each compute unit
+\end{itemize}
+  \item Sophia
+\begin{itemize}
+  \item Added frame bank memory attention
+  \item Ablated across attention variants
+\end{itemize}
+\end{itemize}
+
+\bibliographystyle{unsrtnat}
+{
+\small
+\bibliography{references}
+}
+
+\newpage
+\appendix
+\section{Additional Figures}
+
+
+\begin{table}[H]
+\centering\small
+\caption{Absolute error of the GELU operation on each compute unit, FP16, measured op by op against exact GELU over a sweep of inputs. The ExpForm row is the replacement formula above.}\label{tab:gelu-error}
+\begin{tabular}{llll}
+\toprule
+ & max error & max error near 0 & worst input \\
+\midrule
+CPU/GPU built-in GELU (erf form) & 1.7e-3 & 4.5e-4 & x ≈ 2.6 \\
+ANE built-in GELU & 6.2e-3 & 6.2e-3 & x ≈ 0.25 \\
+ANE, ExpForm formula & 1.0e-3 (rms 2.9e-4) & 5.6e-5 (rms) & — \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\textwidth]{figures/fig01_4_1.png}
+\caption{Energy per encoder pass against segmentation accuracy on the iPhone 17 Pro. Accuracy is mIoU against ground truth on 61 objects from the first frames of DAVIS 2017 val, with box prompts. The ANE-compatible encoder uses 102 mJ per pass on the Neural Engine, against 145 mJ for the same model on the GPU (30\% less). The first conversion is cheapest on the Neural Engine (62 mJ), but its output is wrong (14.2 mIoU).}\label{fig:energy}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig04_A.png}
+\caption{Cosine similarity against FP32 after each encoder block, first conversion on the GPU, CPU and Neural Engine, and on the Neural Engine with every GELU replaced (resize not yet fixed). Blocks are numbered stage.block, counting stages from 1. On the Neural Engine, the first conversion diverges from stage 4 on; with the GELUs replaced, the backbone stays correct and the error appears only in the neck, at the encoder output. The CPU path also loses accuracy in FP16. Mean over the first 4 images of the COCO dev split.}\label{fig:block-cosine}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig12_7_5.png}
+\caption{Each variant on the same frames, starting from a box (DAVIS 2017 val). Header: J\&F over all videos and Mac ms; corner: J on the clip.}\label{fig:variants}
+\end{figure}

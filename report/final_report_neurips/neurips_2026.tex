@@ -1,0 +1,217 @@
+\documentclass{article}
+
+% if you need to pass options to natbib, use, e.g.:
+%     \PassOptionsToPackage{numbers, compress}{natbib}
+% before loading neurips_2026
+
+% The authors should use one of these tracks.
+% Before accepting by the NeurIPS conference, select one of the options below.
+% 0. "default" for submission
+\PassOptionsToPackage{numbers, compress}{natbib}
+\usepackage[tinyml, final]{neurips_2026}
+% the "default" option is equal to the "main" option, which is used for the Main Track with double-blind reviewing.
+% 1. "main" option is used for the Main Track
+%  \usepackage[main]{neurips_2026}
+% 2. "position" option is used for the Position Paper Track
+%  \usepackage[position]{neurips_2026}
+% 3. "eandd" option is used for the Evaluations & Datasets Track
+ % \usepackage[eandd]{neurips_2026}
+% 4. "creativeai" option is used for the Creative AI Track
+%  \usepackage[creativeai]{neurips_2026}
+% 5. "sglblindworkshop" option is used for the Workshop with single-blind reviewing
+ % \usepackage[sglblindworkshop]{neurips_2026}
+% 6. "dblblindworkshop" option is used for the Workshop with double-blind reviewing
+%  \usepackage[dblblindworkshop]{neurips_2026}
+% 7. "education" option is used for the Education Track
+%  \usepackage[education]{neurips_2026}
+
+
+% After being accepted, the authors should add "final" behind the track to compile a camera-ready version.
+% 1. Main Track
+ % \usepackage[main, final]{neurips_2026}
+% 2. Position Paper Track
+%  \usepackage[position, final]{neurips_2026}
+% 3. Evaluations & Datasets Track
+ % \usepackage[eandd, final]{neurips_2026}
+% 4. Creative AI Track
+%  \usepackage[creativeai, final]{neurips_2026}
+% 5. Workshop with single-blind reviewing
+%  \usepackage[sglblindworkshop, final]{neurips_2026}
+% 6. Workshop with double-blind reviewing
+%  \usepackage[dblblindworkshop, final]{neurips_2026}
+% Note. For the workshop paper template, both \title{} and \workshoptitle{} are required, with the former indicating the paper title shown in the title and the latter indicating the workshop title displayed in the footnote.
+% For workshops (5., 6.), the authors should add the name of the workshop, "\workshoptitle" command is used to set the workshop title.
+% \workshoptitle{WORKSHOP TITLE}
+% 7. Education Track
+% \usepackage[education, final]{neurips_2026}
+
+% "preprint" option is used for arXiv or other preprint submissions
+ % \usepackage[preprint]{neurips_2026}
+
+% to avoid loading the natbib package, add option nonatbib:
+%    \usepackage[nonatbib]{neurips_2026}
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+
+
+\usepackage{lmodern}
+\usepackage[per-mode=symbol]{siunitx}
+
+
+% Note. For the workshop paper template, both \title{} and \workshoptitle{} are required, with the former indicating the paper title shown in the title and the latter indicating the workshop title displayed in the footnote. 
+\title{Deploying EfficientViT-SAM on iPhone 17 Pro}
+
+
+% The \author macro works with any number of authors. There are two commands
+% used to separate the names and addresses of multiple authors: \And and \AND.
+%
+% Using \And between authors leaves it to LaTeX to determine where to break the
+% lines. Using \AND forces a line break at that point. So, if LaTeX puts 3 of 4
+% authors names on the first line, and the last on the second line, try using
+% \AND instead of \And before the third author name.
+
+
+\author{%
+  Sasha Krigel\\
+  \texttt{skrigel@mit.edu}\\
+  \And
+  Ketavan Tsimarikudze\\
+  \texttt{ketevant@mit.edu}\\
+  \And
+  Emira Ibrahimovic\\
+  \texttt{emira@mit.edu}\\
+  \And
+  Sophia Zhang\\
+  \texttt{zsophia@mit.edu}\\
+  \And
+  Rachel Li\\
+  \texttt{lirachel@mit.edu} \\
+  % examples of more authors
+  % \And
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+  % \AND
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+  % \And
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+  % \And
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+}
+
+
+\begin{document}
+
+
+\maketitle
+
+\section{Project Description}
+
+We aim to implement real-time video segmentation on an iPhone that dynamically adjusts its computation based on the phone’s condition. The workload will consist of a live camera stream for which we produce a segmentation mask for each frame. The user prompts once by tapping or tracing a box to indicate what objects they would like to track~\cite{kirillov2023sam}.
+
+Our deployment target is the iPhone 17 Pro’s A19 chip~\cite{apple2025iphone17pro} and plan to use the EfficientViT-SAM-L0 checkpoint~\cite{zhang2024efficientvitsam} for our model, splitting it into an image encoder and prompt decoder~\cite{kirillov2023sam}. We will investigate both model-level and dynamic application-level optimizations in response to phone state and model resource usage during sustained inference load.
+
+\section{Background and Motivation}
+
+Video segmentation on smartphones enables a variety of use cases, such as video editing, background blurring in video calls, form-tracking in fitness apps, or automatic subject tracking during video capture. On-device processing removes the need to send data to the cloud, cutting down latency, and enhancing privacy and security~\cite{zhou2019edge}. However, it introduces significant tradeoffs between the model's accuracy, latency and power usage~\cite{zhou2019edge}.
+ 
+In recent years, meaningful progress has been made on this problem following Meta's release of the Segment Anything Model family (SAM)~\cite{kirillov2023sam,ravi2025sam2}. The model has been adapted to run more efficiently on GPUs~\cite{zhang2024efficientvitsam}, smartphones~\cite{zhou2025edgetam,xiong2025efficienttam}, and IoT devices~\cite{bonazzi2025picosam2}, but further optimizations remain possible for individual devices, such as iPhones.
+ 
+An iPhone 17 Pro has a reported \qty{12}{\giga\byte} of unified memory shared between its compute units~\cite{macrumors2025iphone17ram}, with a memory bandwidth around \qty{70}{\giga\byte\per\second}~\cite{notebookcheck2025a19pro}. A model deployed on a phone is also forced to share resources with other processes, including the camera driver, causing unpredictable shifts in available memory, compute and bandwidth~\cite{xu2020approxdet}. This has implications on the implementation of the SAM model in terms of peak memory usage, model size, and performance adaptation. A custom SAM model, designed around the specific set of constraints, has the potential to outperform existing methods in terms of latency and power-efficiency.
+ 
+The A19 Pro chip integrates a 6-core CPU, a 6-core GPU, and a 16-core Neural Engine (ANE)~\cite{apple2025iphone17pro}. Developers can choose which of these three compute units runs a task at the unit level~\cite{apple_mlcomputeunits}. The GPU is programmable, allowing developers to write custom kernels, whereas the ANE is a fixed-function accelerator that runs fp16 and int8~\cite{coremltools_quantization} and is reachable through the Core ML API~\cite{apple_mlcomputeunits}. Although this limits control, the ANE can bring significant benefits in terms of the model's power efficiency~\cite{bryngelson2026ane}.
+
+
+\section{Preliminary Benchmarking}
+
+\textbf{Model conversion and validation.} We downloaded the PyTorch weights for EfficientViT-SAM-L0~\cite{zhang2024efficientvitsam} and converted them into Core ML with coremltools~\cite{coremltools_pytorch}. We split the model into two Core ML models: an image encoder, and a prompt decoder. 
+
+\textbf{Compute profiling.} We profiled a test app on a Mac Mini to get baseline per stage latency and compute-unit placement~\cite{apple_wwdc22_coreml} before moving to the phone. Early profiling reveals that the encoder dominates compute cost, at 69.7 GFLOPs versus 3.66 GFLOPs for the decoder. The combination of CPU+GPU gives the lowest latency, and the ANE is most energy efficient for encoding. Core ML places the encoder on the GPU and the decoder on the ANE by default~\cite{apple_mlcomputeunits}.
+
+\textbf{FP16 Accuracy on the Neural Engine.} We converted the released EfficientViT-SAM-L0~\cite{zhang2024efficientvitsam} to Core ML in FP16 and evaluated it on a fixed 500-image subset of COCO val2017~\cite{lin2014coco} with ground-truth box prompts. The model is nearly lossless on the GPU (78.2 mIoU vs. 78.3 for FP32) but collapses on the ANE (51.7). We traced the failure to two interacting causes. First, the ANE's built-in GELU~\cite{bryngelson2026ane} deviates from the true function by up to 6.2e-3, six times the GPU's error, and the error is largest near zero, where most activations lie. Second, several stage-3 channels carry their signal as small deviations (std about 0.005) around a large mean (about 1.8), and the folded BatchNorm that follows amplifies them by up to 321x. 
+
+
+
+\section{Proposed Methodology}
+
+We will deploy EfficientViT-SAM on the iPhone 17 Pro as a streaming segmentation model~\cite{zhang2024efficientvitsam}.
+
+\subsection{An ANE-compatible encoder}
+
+We will replace GELU with ReLU, which the ANE computes exactly and fuses into convolutions~\cite{bryngelson2026ane}. We will recover accuracy by distilling the original encoder's image embeddings with an L2 loss, the same objective EfficientViT-SAM uses in its first training stage~\cite{zhang2024efficientvitsam}. Our target is at most 0.5 mIoU loss at or below the original 24 ms.
+
+\subsection{Video tracking within the application}
+
+We will adapt EfficientViT-SAM to video by implementing temporal tracking in the application rather than adding a model-level memory bank~\cite{ravi2025sam2}. Each frame's predicted mask and bounding box are used as the prompt for the next frame~\cite{perazzi2017masktrack}. 
+\subsection{Adaptive runtime policies}
+
+Since early profiling reveals that the encoder dominates compute cost, we will focus on optimizing the encoder. By keeping track of latency, thermal state, and battery level, the inference can be adjusted in the following ways to exploit this tradeoff:
+
+\begin{enumerate}
+    \item \textbf{Adapt the camera frame rate:} Capturing fewer frames per second lowers the total amount of computation.
+
+    \item \textbf{Switch between model resolutions:} A lower input resolution makes each encoder pass cheaper, at the cost of coarser masks~\cite{xu2020approxdet}. Since switching requires reloading the model, this should only be used when device conditions change for a sustained period.
+
+    \item \textbf{Maintain an adaptive encoder stride:} The application can reuse the most recent embedding for several frames, encoding less often when the object moves slowly~\cite{zhu2017dff}. Motion is estimated from how much the bounding box moves between encoded frames.
+\end{enumerate}
+ As the device heats up or the battery drains, the application would first raise the encoder stride, since this takes effect immediately, then lower the frame rate. It reverses these steps as conditions recover, and holds each configuration for a minimum amount of time to avoid switching back and forth.
+
+\subsection{Compute-unit placement and memory bandwidth}
+
+We may split the encoder stages across the GPU and the Neural Engine: The GPU gives lower latency while the Neural Engine is more energy efficient~\cite{bryngelson2026ane}, so running each stage on the unit that suits it lets us balance the two, rather than relying on Core ML's automatic placement~\cite{apple_mlcomputeunits}. This also matters for accuracy, since the stock model currently produces inaccurate masks when run entirely on the Neural Engine.
+
+We measured some layers are memory bound on the ANE, so we may quantize some weights to 8 bits to reduce memory traffic~\cite{coremltools_quantization}. To protect salient weights and performance, we will use AWQ~\cite{lin2024awq}.
+
+\section{Project Plan}
+
+\subsection{Measurement Plan}
+
+\begin{itemize}
+    \item \textbf{Model-level measurements:} Core ML performance reports in Xcode~\cite{apple_wwdc22_coreml} for compute-unit placement, load time, and median prediction time.
+    \item \textbf{System-level measurements:} Xcode Instruments (including Core ML and Time Profiler)~\cite{apple_wwdc22_coreml} for latency per stage, memory allocations, and peak memory usage. We will use \texttt{os\_signpost} intervals to time our code and measure how expensive transfers between compute units are.
+    \item \textbf{Energy and thermal measurements:} Power Profiler for energy per encode during a batch of encodes. We will log thermal state changes using Swift's \texttt{ProcessInfo} to see how latency changes when the phone heats up.
+    \item \textbf{Memory bandwidth:} Time the encoder model alone, then time it again while the GPU runs memory-intensive and compute-intensive operations, respectively.
+\end{itemize}
+
+\subsection{Remaining Implementation}
+
+\begin{enumerate}
+    \item \textbf{Build the target application.} This includes camera input, preprocessing matching the model's expected input, encoder and decoder calls, and a UI to display the mask drawn over a stream of frames.
+    \item \textbf{Profile the phone under varying conditions.} These include cold vs.\ warm model loads and sustained use until the phone heats up.
+    \item \textbf{Fix FP16 accuracy.}
+    \item \textbf{Perform model compression and choose compute-unit placement if deemed useful.}
+    \item \textbf{Implement app-level optimizations.} We will track IoU and energy usage across varying encoder strides to determine the trade-off between accuracy and energy usage.
+\end{enumerate}
+
+\bibliographystyle{unsrtnat}
+{
+\small
+\bibliography{references}
+}
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\newpage
+% \input{checklist.tex}
+
+
+\end{document}

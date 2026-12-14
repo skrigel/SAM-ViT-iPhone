@@ -1,0 +1,62 @@
+\documentclass{article}
+
+% Preamble follows the team's proposal (neurips_2026.tex).
+\PassOptionsToPackage{numbers, compress}{natbib}
+% The proposal on Overleaf uses a customized style with a "tinyml" track:
+  \usepackage[tinyml, final]{neurips_2026}
+% The stock neurips_2026.sty in this folder has no such option, so locally
+% the Main Track camera-ready option is used instead. Swap the line back on
+% Overleaf if your customized neurips_2026.sty is there.
+% \usepackage[main, final]{neurips_2026}
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{xurl}           % URL typesetting, breaks long URLs
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+
+\usepackage{lmodern}
+\usepackage[per-mode=symbol]{siunitx}
+
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
+\captionsetup{font=small}
+\usepackage{newunicodechar}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{≈}{\ensuremath{\approx}}
+\newunicodechar{→}{\ensuremath{\rightarrow}}
+\newunicodechar{α}{\ensuremath{\alpha}}
+\newunicodechar{·}{\ensuremath{\cdot}}
+
+\title{Deploying EfficientViT-SAM on iPhone 17 Pro}
+
+\author{
+  Emira Ibrahimovic\\
+  \texttt{emira@mit.edu}\\
+  \And
+  Sasha Krigel\\
+  \texttt{skrigel@mit.edu}\\
+  \And
+  Rachel Li\\
+  \texttt{lirachel@mit.edu} \\
+  \And
+  Ketavan Tsimarikudze\\
+  \texttt{ketevant@mit.edu}\\
+  \And
+  Sophia Zhang\\
+  \texttt{zsophia@mit.edu}\\
+}
+
+\begin{document}
+
+\maketitle
+
+\input{body}
+
+\end{document}
